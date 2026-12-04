@@ -332,3 +332,25 @@ def test_filtering_package_imports_no_qt():
     assert result.returncode == 0, result.stderr
     assert "QT_MODULES=\n" in result.stdout + "\n", result.stdout
 
+
+def test_siblings_descriptions_use_siblings_labels():
+    expected = {
+        "has_biological": "Har biologiska",
+        "has": "Har biologiska, adoptiv och/eller foster",
+        "missing": "Saknar",
+    }
+    for key, label in expected.items():
+        model = FilterModel()
+        model.relationships.siblings = key
+        (condition,) = model.active_conditions()
+        assert condition.description == f"Syskon: {label}"
+
+
+def test_children_and_partners_descriptions_keep_has_missing_labels():
+    model = FilterModel()
+    model.relationships.children = "has"
+    model.relationships.partners = "missing"
+    assert [c.description for c in model.active_conditions()] == [
+        "Barn: Har",
+        "Partner: Saknar",
+    ]

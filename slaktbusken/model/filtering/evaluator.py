@@ -159,6 +159,7 @@ class EvaluationContext:
                     "children": rt.children,
                     "partners": rt.partners,
                     "siblings": rt.siblings,
+                    "biological_siblings": rt.biological_siblings,
                 }[kind]
                 cached = func(self.graph, person_id)
             self._one_hop[key] = cached
@@ -179,6 +180,10 @@ class EvaluationContext:
     def siblings(self, person_id: str) -> set[str]:
         """Persons sharing at least one parent with the person."""
         return self._hop("siblings", person_id)
+
+    def biological_siblings(self, person_id: str) -> set[str]:
+        """Persons sharing a parent that is biological for both."""
+        return self._hop("biological_siblings", person_id)
 
     # -- DNA ------------------------------------------------------------
 

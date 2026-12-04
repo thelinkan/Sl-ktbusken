@@ -573,3 +573,35 @@ def test_ordinary_refresh_after_edit_keeps_applied_filter(ctx) -> None:
     assert ctx.panel._filter_button.text() == BUTTON_ACTIVE
     assert ctx.panel._applied_filter_model.total_count() == 1
     assert sorted(ctx.shown_ids()) == ["p1", "p3", "p5"]
+
+
+# ---------------------------------------------------------------------------
+# Siblings "Har biologiska" through the dialog (task 17.1)
+# ---------------------------------------------------------------------------
+
+
+def test_dialog_siblings_has_biological_filters_person_list(ctx) -> None:
+    from slaktbusken.model.family import Family, ParentChildLink
+
+    ctx.data.families = [
+        Family(
+            id="f1",
+            partners=[],
+            children=["p1", "p2", "p3"],
+            parent_child_links=[
+                ParentChildLink("p1", "p4", "biological"),
+                ParentChildLink("p2", "p4", "biological"),
+                ParentChildLink("p3", "p4", "adoptive"),
+            ],
+        )
+    ]
+    ctx.panel.refresh()
+
+    dialog = _open_dialog(ctx)
+    combo = dialog._tabs["relationships"]._combos["siblings"]
+    combo.setCurrentIndex(combo.findData("has_biological"))
+    entries = [b.text() for b in dialog._sidebar.findChildren(QPushButton, "sidebarEntry")]
+    assert any("Har biologiska" in e and "Syskon" in e for e in entries)
+    dialog._ok_button.click()
+
+    assert sorted(ctx.shown_ids()) == ["p1", "p2"]

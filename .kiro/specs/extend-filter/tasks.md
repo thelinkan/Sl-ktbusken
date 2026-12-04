@@ -299,6 +299,13 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     - Move `FILTER_DIALOG_TITLE` from `slaktbusken/ui/dialogs/filter_dialog/filter_dialog.py` to `slaktbusken/ui/swedish_locale.py` next to the other filter constants, import it in the dialog and update the tests that import it
     - _Requirements: 24.1, 24.2_
 
+- [x] 17. Siblings option 'Har biologiska'
+  - [x] 17.1 Add the 'Har biologiska' option for Siblings
+    - Model: add `biological_siblings` to `slaktbusken/model/filtering/relationship_traversal.py` (other persons sharing at least one parent through `biological` `ParentChildLink` records on both sides, full and half siblings, the person itself excluded) and expose it through `EvaluationContext`; the existing `siblings` (any parentage type) stays unchanged
+    - `relationships_eval.py`: Siblings keys `all`, `has_biological` (new, via `biological_siblings`), `has` (existing, any type, unchanged) and `missing` (no sibling of any kind, unchanged); `FilterModel.siblings` keeps `"all"` as default and Children, Partners and the other settings stay unchanged
+    - Labels in `slaktbusken/ui/swedish_locale.py`: add `FILTER_SIBLINGS_LABELS` with `all` "Alla", `has_biological` "Har biologiska", `has` "Har biologiska, adoptiv och/eller foster" and `missing` "Saknar"; keep `FILTER_HAS_MISSING_LABELS` for Children and Partners; use `FILTER_SIBLINGS_LABELS` for the Siblings combo in `RelationshipsTab` (Siblings only) and for the Sidebar entry description
+    - Tests: extend Property 18 with the `has_biological` option (including a parent that is biological for one side and adoptive or foster for the other); unit tests for full sibling, half-sibling, shared adoptive or foster parent, no sibling and the person itself excluded; GUI tests of the `RelationshipsTab` Siblings combo (four options and keys, Children and Partners unchanged) and the Sidebar entry text; one integration test through the dialog applying "Har biologiska" and checking the person list
+    - _Requirements: 16.6, 16.9, 16.13, 24.1, 24.2, 25.3_
 ## Notes
 
 - All tasks, including all tests, are required. Tasks 13.1 to 13.4 keep the existing test suite working after the API change and each is allowed by the design's "Existing tests that must change" table (OQ-3, OQ-4, Requirement 21.7).
@@ -328,7 +335,8 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     { "id": 9, "tasks": ["12.3", "13.4"] },
     { "id": 10, "tasks": ["13.5"] },
     { "id": 11, "tasks": ["13.6"] },
-    { "id": 12, "tasks": ["16.1", "16.2"] }
+    { "id": 12, "tasks": ["16.1", "16.2"] },
+    { "id": 13, "tasks": ["17.1"] }
   ]
 }
 ```

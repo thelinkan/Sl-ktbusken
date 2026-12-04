@@ -104,6 +104,31 @@ class TestRelationshipsDefaults:
         assert rel._settings.active_conditions() == []
 
 
+class TestSiblingsOptions:
+    def test_siblings_combo_has_four_options(self, rel):
+        combo = rel._combos["siblings"]
+        assert [(combo.itemData(i), combo.itemText(i)) for i in range(combo.count())] == [
+            ("all", "Alla"),
+            ("has_biological", "Har biologiska"),
+            ("has", "Har biologiska, adoptiv och/eller foster"),
+            ("missing", "Saknar"),
+        ]
+
+    @pytest.mark.parametrize("attr", ("children", "partners"))
+    def test_children_and_partners_keep_three_options(self, rel, attr):
+        combo = rel._combos[attr]
+        assert [(combo.itemData(i), combo.itemText(i)) for i in range(combo.count())] == [
+            ("all", "Alla"),
+            ("has", "Har"),
+            ("missing", "Saknar"),
+        ]
+
+    def test_selecting_has_biological_writes_key(self, rel):
+        combo = rel._combos["siblings"]
+        combo.setCurrentIndex(combo.findData("has_biological"))
+        assert rel._settings.siblings == "has_biological"
+
+
 class TestRelationshipsWrites:
     @pytest.mark.parametrize("attr", COMBOS)
     def test_combo_writes_and_emits(self, rel, attr):

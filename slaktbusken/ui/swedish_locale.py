@@ -339,6 +339,12 @@ FILTER_HAS_MISSING_LABELS: dict[str, str] = {
     "has": "Har",
     "missing": "Saknar",
 }
+FILTER_SIBLINGS_LABELS: dict[str, str] = {
+    "all": "Alla",
+    "has_biological": "Har biologiska",
+    "has": "Har biologiska, adoptiv och/eller foster",
+    "missing": "Saknar",
+}
 FILTER_ANCESTOR_SECTION = "Förfäder till"
 FILTER_DESCENDANT_SECTION = "Efterkommande till"
 FILTER_INCLUDE_ADOPTIVE = "Inkludera adoptivrelationer"

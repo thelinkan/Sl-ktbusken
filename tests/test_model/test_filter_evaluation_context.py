@@ -62,7 +62,7 @@ def _chain_project() -> ProjectData:
 # Property 23
 # ---------------------------------------------------------------------------
 
-_hop_kinds = ["biological_parents", "children", "partners", "siblings"]
+_hop_kinds = ["biological_parents", "children", "partners", "siblings", "biological_siblings"]
 
 _requests = st.one_of(
     st.tuples(st.just("place"), st.sampled_from([*PLACE_IDS, "ghost"])),
@@ -230,6 +230,7 @@ def test_unresolvable_ids_return_empty_sets() -> None:
     assert ctx.children("ghost") == set()
     assert ctx.partners("ghost") == set()
     assert ctx.siblings("ghost") == set()
+    assert ctx.biological_siblings("ghost") == set()
     assert ctx.place_descendants("ghost") == set()
     assert ctx.dna_profile_ids("ghost") == set()
 
@@ -270,7 +271,13 @@ def test_evaluation_does_not_mutate_project_data() -> None:
     ctx.place_descendants("pl0")
     ctx.ancestors("p4", BIO)
     ctx.descendants("p0", ALL_TYPES)
-    for hop in (ctx.biological_parents, ctx.children, ctx.partners, ctx.siblings):
+    for hop in (
+        ctx.biological_parents,
+        ctx.children,
+        ctx.partners,
+        ctx.siblings,
+        ctx.biological_siblings,
+    ):
         hop("p2")
     ctx.dna_profile_ids("p0")
     ctx.dna_match_persons("p0")

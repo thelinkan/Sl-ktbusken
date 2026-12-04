@@ -10,6 +10,7 @@ from slaktbusken.model.filtering.relationship_traversal import (
     biological_parents,
     children,
     parentage_types_for,
+    biological_siblings,
     siblings,
     traverse,
 )
@@ -191,3 +192,25 @@ def test_partner_edge_is_not_followed() -> None:
     graph = _graph(family)
     assert traverse(graph, "a", ANCESTORS, BIO) == {"a"}
     assert traverse(graph, "a", DESCENDANTS, BIO) == {"a"}
+
+
+def test_biological_siblings_require_biological_parent_on_both_sides() -> None:
+    graph = _graph(
+        _family(
+            "f1",
+            [
+                ("a", "mum", "biological"),
+                ("b", "mum", "biological"),  # full/half: shared biological parent
+                ("c", "mum", "adoptive"),  # biological for a, adoptive for c
+                ("d", "dad", "adoptive"),
+                ("a", "dad", "adoptive"),  # shared adoptive parent only
+                ("e", "foster", "foster"),
+                ("a", "foster", "foster"),
+            ],
+        ),
+        _family("f2", [("a", "dad2", "biological"), ("h", "dad2", "biological")]),
+    )
+    assert biological_siblings(graph, "a") == {"b", "h"}
+    assert siblings(graph, "a") == {"b", "c", "d", "e", "h"}
+    assert biological_siblings(graph, "mum") == set()
+    assert biological_siblings(graph, "unknown") == set()

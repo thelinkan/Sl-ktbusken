@@ -106,6 +106,12 @@ def _ref_siblings(families: list[Family], pid: str) -> set[str]:
     return {c for c, p, _ in links if p in parents} - {pid}
 
 
+def _ref_bio_siblings(families: list[Family], pid: str) -> set[str]:
+    links = _all_links(families)
+    parents = {p for c, p, t in links if c == pid and t == "biological"}
+    return {c for c, p, t in links if p in parents and t == "biological"} - {pid}
+
+
 def _ref_reach(
     families: list[Family], start: str, types: set[str], up: bool
 ) -> set[str]:
@@ -140,6 +146,14 @@ def _has_ok(option: str, count: int) -> bool:
     return count > 0 if option == "has" else count == 0
 
 
+def _siblings_ok(families: list[Family], pid: str, option: str) -> bool:
+    if option == "all":
+        return True
+    if option == "has_biological":
+        return len(_ref_bio_siblings(families, pid)) > 0
+    return _has_ok(option, len(_ref_siblings(families, pid)))
+
+
 # ---------------------------------------------------------------------------
 # Strategies
 # ---------------------------------------------------------------------------
@@ -169,6 +183,7 @@ _bio_option = st.sampled_from(
     ["all", "has_both", "missing_exactly_one", "missing_at_least_one", "missing_both"]
 )
 _has_option = st.sampled_from(["all", "has", "missing"])
+_siblings_option = st.sampled_from(["all", "has_biological", "has", "missing"])
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +197,7 @@ _has_option = st.sampled_from(["all", "has", "missing"])
     bio=_bio_option,
     children=_has_option,
     partners=_has_option,
-    siblings=_has_option,
+    siblings=_siblings_option,
 )
 def test_property_18_one_hop_relationships_match_graph(
     families, bio, children, partners, siblings
@@ -205,7 +220,7 @@ def test_property_18_one_hop_relationships_match_graph(
             continue
         if partners != "all" and not _has_ok(partners, len(_ref_partners(families, pid))):
             continue
-        if siblings != "all" and not _has_ok(siblings, len(_ref_siblings(families, pid))):
+        if not _siblings_ok(families, pid, siblings):
             continue
         expected.add(pid)
     assert actual == expected
@@ -330,6 +345,33 @@ def test_half_siblings_count_as_siblings() -> None:
     ]
     assert _run(fams, RelationshipSettings(siblings="has")) == {"a", "b", "c"}
     assert _run(fams, RelationshipSettings(siblings="missing")) == {"mum", "dad"}
+
+
+def test_has_biological_siblings_full_and_half() -> None:
+    fams = [
+        _family("f1", [("a", "mum", "biological"), ("b", "mum", "biological")]),
+        _family("f2", [("a", "dad", "biological"), ("c", "dad", "biological")]),
+    ]
+    assert _run(fams, RelationshipSettings(siblings="has_biological")) == {"a", "b", "c"}
+
+
+@pytest.mark.parametrize("ptype", ["adoptive", "foster"])
+def test_shared_non_biological_parent_is_not_biological_sibling(ptype: str) -> None:
+    fams = [_family("f", [("a", "p", ptype), ("b", "p", ptype)])]
+    assert _run(fams, RelationshipSettings(siblings="has_biological")) == set()
+    assert _run(fams, RelationshipSettings(siblings="has")) == {"a", "b"}
+
+
+def test_parent_biological_for_one_and_adoptive_for_other_is_not_biological_sibling() -> None:
+    fams = [_family("f", [("a", "p", "biological"), ("b", "p", "adoptive")])]
+    assert _run(fams, RelationshipSettings(siblings="has_biological")) == set()
+    assert _run(fams, RelationshipSettings(siblings="has")) == {"a", "b"}
+    assert _run(fams, RelationshipSettings(siblings="missing")) == {"p"}
+
+
+def test_has_biological_excludes_person_without_siblings_and_self() -> None:
+    fams = [_family("f", [("only", "mum", "biological")])]
+    assert _run(fams, RelationshipSettings(siblings="has_biological")) == set()
 
 
 def test_person_is_not_own_sibling() -> None:

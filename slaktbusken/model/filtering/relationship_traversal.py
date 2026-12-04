@@ -110,3 +110,19 @@ def siblings(graph: RelationshipGraph, person_id: str) -> set[str]:
                 result.add(sibling_edge.target)
     result.discard(person_id)
     return result
+
+
+def biological_siblings(graph: RelationshipGraph, person_id: str) -> set[str]:
+    """Persons sharing a parent that is biological for both, excluding self."""
+    result: set[str] = set()
+    parent_ids = {
+        edge.target
+        for edge in graph.get_edges(person_id)
+        if edge.edge_type == "child" and edge.parentage_type == BIOLOGICAL
+    }
+    for parent_id in parent_ids:
+        for edge in graph.get_edges(parent_id):
+            if edge.edge_type == "parent" and edge.parentage_type == BIOLOGICAL:
+                result.add(edge.target)
+    result.discard(person_id)
+    return result

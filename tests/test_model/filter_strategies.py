@@ -38,6 +38,7 @@ from slaktbusken.ui.swedish_locale import (
     FILTER_DNA_PROFILE_LABELS,
     FILTER_HAS_MISSING_LABELS,
     FILTER_PLACE_OPTION_LABELS,
+    FILTER_SIBLINGS_LABELS,
     FILTER_SOURCE_OPTION_LABELS,
 )
 
@@ -92,7 +93,7 @@ def relationship_settings(draw: st.DrawFn) -> RelationshipSettings:
         biological_parents=draw(st.sampled_from(_keys(FILTER_BIOLOGICAL_PARENTS_LABELS))),
         children=draw(st.sampled_from(_keys(FILTER_HAS_MISSING_LABELS))),
         partners=draw(st.sampled_from(_keys(FILTER_HAS_MISSING_LABELS))),
-        siblings=draw(st.sampled_from(_keys(FILTER_HAS_MISSING_LABELS))),
+        siblings=draw(st.sampled_from(_keys(FILTER_SIBLINGS_LABELS))),
         ancestor_filter=draw(person_relation_filters()),
         descendant_filter=draw(person_relation_filters()),
     )
@@ -184,7 +185,7 @@ _FIELD_TARGETS: list[tuple[str, str, Any, st.SearchStrategy[Any]]] = [
     ),
     ("relationships", "children", "all", st.sampled_from(["has", "missing"])),
     ("relationships", "partners", "all", st.sampled_from(["has", "missing"])),
-    ("relationships", "siblings", "all", st.sampled_from(["has", "missing"])),
+    ("relationships", "siblings", "all", st.sampled_from(["has_biological", "has", "missing"])),
     (
         "dna_clusters",
         "profile_existence",

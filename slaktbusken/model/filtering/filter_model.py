@@ -39,6 +39,7 @@ from slaktbusken.ui.swedish_locale import (
     FILTER_FIELD_SURNAME,
     FILTER_FIELD_TITLE,
     FILTER_HAS_MISSING_LABELS,
+    FILTER_SIBLINGS_LABELS,
     FILTER_ANCESTOR_SECTION,
     FILTER_DESCENDANT_SECTION,
     SEX_LABELS,
@@ -340,7 +341,7 @@ class RelationshipSettings:
                     "relationships.siblings",
                     tab,
                     FILTER_FIELD_SIBLINGS,
-                    FILTER_HAS_MISSING_LABELS,
+                    FILTER_SIBLINGS_LABELS,
                 ),
             ]
         )

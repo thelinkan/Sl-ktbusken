@@ -39,6 +39,12 @@ def _has_missing_match(option: str, count: int) -> bool:
     return True
 
 
+def _siblings_match(ctx: EvaluationContext, option: str, person_id: str) -> bool:
+    if option == "has_biological":
+        return len(ctx.biological_siblings(person_id)) > 0
+    return _has_missing_match(option, len(ctx.siblings(person_id)))
+
+
 def _relation_ids(
     ctx: EvaluationContext, relation: PersonRelationFilter, ancestors: bool
 ) -> set[str]:
@@ -70,10 +76,12 @@ def filter_relationships(
         (settings.biological_parents, ctx.biological_parents, _parents_match),
         (settings.children, ctx.children, _has_missing_match),
         (settings.partners, ctx.partners, _has_missing_match),
-        (settings.siblings, ctx.siblings, _has_missing_match),
     )
     for option, lookup, matcher in checks:
         if option == NEUTRAL_OPTION:
             continue
         result = {pid for pid in result if matcher(option, len(lookup(pid)))}
+    if settings.siblings != NEUTRAL_OPTION:
+        option = settings.siblings
+        result = {pid for pid in result if _siblings_match(ctx, option, pid)}
     return result

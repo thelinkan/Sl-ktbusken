@@ -148,7 +148,8 @@ class EvaluationContext:
     def biological_parents(self, person_id: str) -> set[str]: ...
     def children(self, person_id: str) -> set[str]: ...
     def partners(self, person_id: str) -> set[str]: ...
-    def siblings(self, person_id: str) -> set[str]: ...
+    def siblings(self, person_id: str) -> set[str]: ...             # shared parent of any type
+    def biological_siblings(self, person_id: str) -> set[str]: ...  # shared biological parent on both sides
     def dna_profile_ids(self, person_id: str) -> set[str]: ...
     def dna_match_persons(self, person_id: str) -> set[str]: ...
     def research_index(self) -> ResearchIndex: ...
@@ -202,7 +203,7 @@ def traverse(
 
 `parentage_types` is `{"biological"}` by default, extended with `"adoptive"` and/or `"foster"` per the two independent checkboxes (Requirement 17.6–17.9). `RelationshipGraph` is built once per `EvaluationContext` (not per ancestor/descendant call), since `build_relationship_graph` is itself a single pass over `data.families`.
 
-**Biological_Parents, Children, Partners, Siblings (Requirement 16)** are one-hop reads off the same `RelationshipGraph`, also computed through small helper functions in this module rather than `LineageComputer`, for the same reason: they need parentage-type filtering (Biological_Parents) or family/partner data (Children "any parentage type", Partners, Siblings) that `LineageComputer` does not expose and has no reason to.
+**Biological_Parents, Children, Partners, Siblings (Requirement 16)** are one-hop reads off the same `RelationshipGraph`, also computed through small helper functions in this module rather than `LineageComputer`, for the same reason: they need parentage-type filtering (Biological_Parents) or family/partner data (Children "any parentage type", Partners, Siblings) that `LineageComputer` does not expose and has no reason to. `siblings(person_id)` keeps its any-type meaning (a shared parent of any parentage type, excluding the person itself) and backs the Siblings options `"has"` and `"missing"`. A new `biological_siblings(person_id)` in `relationship_traversal.py` and `EvaluationContext` backs the option `"has_biological"`: it returns the other persons that share at least one parent with the person through `biological` `ParentChildLink` records on both sides (the shared parent is a Biological_Parent of both), counting full and half siblings and excluding the person itself. `relationships_eval.py` maps the Siblings keys `"all"`, `"has_biological"`, `"has"` and `"missing"` to the two lookups (Requirement 16.9, 16.13).
 
 ### 6. `slaktbusken/model/filtering/dna_match.py`
 
@@ -467,9 +468,9 @@ class AppSettings:
 
 ### Property 18: Biological_Parents, Children, Partners and Siblings reflect the relationship graph
 
-*For any* generated set of `Family`/`FamilyPartner`/`ParentChildLink` records (including links with `parentage_type` other than `biological`, links with `parent_id = None`, and families with more than two partners), the Biological_Parents option (Has both/Missing exactly one/Missing at least one/Missing both) matches the count of distinct persons reached by explicit `biological` links to the person, ignoring `None` parent ids and non-biological types; Children/Partners/Siblings Has/Missing match the direct graph-derived definition of Requirement 16 (Children via any parentage type, Partners via shared-family partnership, Siblings via a shared parent of any type, excluding the person itself).
+*For any* generated set of `Family`/`FamilyPartner`/`ParentChildLink` records (including links with `parentage_type` other than `biological`, links with `parent_id = None`, and families with more than two partners), the Biological_Parents option (Has both/Missing exactly one/Missing at least one/Missing both) matches the count of distinct persons reached by explicit `biological` links to the person, ignoring `None` parent ids and non-biological types; Children/Partners Has/Missing and the Siblings options match the direct graph-derived definition of Requirement 16 (Children via any parentage type, Partners via shared-family partnership; Siblings Has biological, adoptive and/or foster via a shared parent of any type, Siblings Has biological via a shared parent that is linked by a `biological` `ParentChildLink` to both the person and the sibling, Siblings Missing as no sibling of any kind; the person itself is always excluded). The generated graphs include a shared parent that is biological for one side and adoptive or foster for the other, which the any-type option includes and Has biological excludes.
 
-**Validates: Requirements 16.2, 16.3, 16.4, 16.5, 16.7, 16.8, 16.9, 16.12**
+**Validates: Requirements 16.2, 16.3, 16.4, 16.5, 16.7, 16.8, 16.9, 16.12, 16.13**
 
 ### Property 19: Ancestor/Descendant traversal is type-aware, start-inclusive, deduplicated and cycle-safe
 
@@ -568,6 +569,7 @@ No properties were removed as a result of this reflection; the review confirmed 
 - Main window integration: `"Filter..."` vs. `"Filter... ✓"` button text, person counter format unchanged, toggle button text unchanged, existing `apply_person_id_filter`/`apply_dna_match_filter` behavior unchanged alongside an applied `FilterModel`.
 - `PersonSearchWidget`/`FilterPlaceSelector` reuse: the Place_Selector and person selectors behave unchanged in the event editor, residence editor and residents dialog after extraction/reuse (regression tests on those editors, not just the new filter).
 - Error-path examples: invalid date range on Apply, unreadable date text, evaluator exception on Apply (Req 6.15), each asserting the dialog stays open and state is unchanged.
+- Siblings options (Requirement 16.6, 16.9, 16.13): the Siblings combo shows Alla, Har biologiska, Har biologiska, adoptiv och/eller foster and Saknar with keys `all`, `has_biological`, `has`, `missing`, while Children and Partners keep Alla, Har and Saknar; the Sidebar entry shows the selected Siblings label; unit examples for a full sibling, a half-sibling, a shared adoptive or foster parent (only the any-type option includes the person), a person without siblings and the person itself excluded; one integration test through the dialog applies Har biologiska and checks the person list.
 - Performance/timing (Req 22.10, 22.11; see "Performance test time limit" below).
 
 ### Property-based tests (Hypothesis, ≥100 examples each)
@@ -671,6 +673,8 @@ No test outside this table is expected to need a behavior change; tests that exe
 | Partners field | Partner | |
 | Siblings field | Syskon | |
 | Has / Missing (Children/Partners/Siblings) | Har / Saknar | |
+| Siblings: Has biological | Har biologiska | New option, key `has_biological` (Requirement 16.13). |
+| Siblings: Has biological, adoptive and/or foster | Har biologiska, adoptiv och/eller foster | Replaces the label "Har" for the Siblings key `has` only; the meaning is unchanged. The Sidebar entry for Siblings uses the same labels. |
 | Ancestor_Filter section | Förfäder till | |
 | Descendant_Filter section | Efterkommande till | |
 | Include adoptive checkbox | Inkludera adoptivrelationer | |
@@ -758,7 +762,7 @@ Every entry above is either copied verbatim from an existing Swedish label alrea
 |                                                                    |    Har båda     |
 |  Barn:     ( ) Alla ( ) Har ( ) Saknar                             |                 |
 |  Partner:  ( ) Alla ( ) Har ( ) Saknar                             | [x] Förfäder    |
-|  Syskon:   ( ) Alla ( ) Har ( ) Saknar                             |    till: Erik   |
+|  Syskon:   ( ) Alla ( ) Har biologiska ( ) Har biologiska, adoptiv och/eller foster ( ) Saknar |
 |                                                                     |    Andersson    |
 |  Förfäder till:      [ — Välj person —                v]          |                 |
 |     [ ] Inkludera adoptivrelationer                                | Rensa alla      |
