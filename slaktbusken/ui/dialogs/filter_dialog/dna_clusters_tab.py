@@ -13,6 +13,7 @@ from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QCompleter, QFormLayout, QLineEdit, QWidget
 
 from slaktbusken.model.filtering.filter_model import DnaClusterSettings
+from slaktbusken.model.event import Event
 from slaktbusken.model.person import Person
 from slaktbusken.ui.dialogs.filter_dialog.widgets.person_selector import (
     FilterPersonSelector,
@@ -71,10 +72,13 @@ class DnaClustersTab(QWidget):
     # ------------------------------------------------------------------
 
     def set_persons(
-        self, persons: Iterable[Person], persons_with_profile_ids: Collection[str]
+        self,
+        persons: Iterable[Person],
+        persons_with_profile_ids: Collection[str],
+        events: Optional[list[Event]] = None,
     ) -> None:
         """Refresh the selectable persons (only those with a DnaProfile)."""
-        self._match.set_persons(persons, persons_with_profile_ids)
+        self._match.set_persons(persons, persons_with_profile_ids, events=events)
         self._match.set_person_id(self._settings.dna_match_person_id)
 
     def set_cluster_names(self, names: list[str]) -> None:

@@ -81,24 +81,50 @@ class PersonSearchWidget(QWidget):
         # Detect manual clearing of the text field
         self._line_edit.textChanged.connect(self._on_text_changed)
 
-    def set_persons(self, persons: list[Person]) -> None:
+    def set_persons(
+        self,
+        persons: list[Person],
+        labels: Optional[dict[str, str]] = None,
+        *,
+        show_ids: bool = True,
+    ) -> None:
         """Update the available persons list for search/completion.
 
         Persons are listed in Swedish order of their display name, id as tiebreak.
 
         Args:
             persons: List of Person objects to populate the completer.
+            labels: Optional ready-made display text per person id (for
+                example the name with birth and death years). Persons missing
+                from it use the plain name.
+            show_ids: When True (default) a repeated display text gets the
+                person id appended in brackets. When False it gets a running
+                number instead (``" #2"``), so no internal id is shown.
         """
-        persons = sort_by_display_text(persons, _format_person_name, lambda p: p.id)
+
+        def text_of(person: Person) -> str:
+            if labels is not None and person.id in labels:
+                return labels[person.id]
+            return _format_person_name(person)
+
+        persons = sort_by_display_text(persons, text_of, lambda p: p.id)
         self._persons = persons
         self._name_to_id.clear()
 
         names: list[str] = []
+        seen: dict[str, int] = {}
         for person in persons:
-            display = _format_person_name(person)
-            # Handle duplicate display names by appending id
+            display = text_of(person)
+            # Handle duplicate display names by appending id (or a number)
             if display in self._name_to_id:
-                display = f"{display} [{person.id}]"
+                if show_ids:
+                    display = f"{display} [{person.id}]"
+                else:
+                    number = seen.get(display, 1)
+                    while f"{display} #{number + 1}" in self._name_to_id:
+                        number += 1
+                    seen[display] = number + 1
+                    display = f"{display} #{number + 1}"
             self._name_to_id[display] = person.id
             names.append(display)
 
@@ -111,7 +137,12 @@ class PersonSearchWidget(QWidget):
             self._completer.setModel(QStringListModel(names, self))
 
     def set_selected_person(
-        self, person_id: Optional[str], persons: list[Person]
+        self,
+        person_id: Optional[str],
+        persons: list[Person],
+        labels: Optional[dict[str, str]] = None,
+        *,
+        show_ids: bool = True,
     ) -> None:
         """Pre-populate the widget with a person's name.
 
@@ -122,7 +153,7 @@ class PersonSearchWidget(QWidget):
             person_id: The ID of the person to select, or None to clear.
             persons: List of Person objects to populate the completer.
         """
-        self.set_persons(persons)
+        self.set_persons(persons, labels, show_ids=show_ids)
 
         if person_id is None:
             self.clear_selection()

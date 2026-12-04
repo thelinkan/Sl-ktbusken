@@ -351,6 +351,7 @@ FILTER_INCLUDE_ADOPTIVE = "Inkludera adoptivrelationer"
 FILTER_INCLUDE_FOSTER = "Inkludera fosterrelationer"
 FILTER_PERSON_PLACEHOLDER = "— Välj person —"
 FILTER_MISSING_PERSON = "(saknad person)"
+FILTER_NAMELESS_PERSON = "(namnlös person)"
 FILTER_MISSING_PLACE = "(okänd plats)"
 
 # DNA and clusters tab

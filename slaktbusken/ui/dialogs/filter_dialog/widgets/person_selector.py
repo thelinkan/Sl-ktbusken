@@ -19,12 +19,35 @@ from typing import Optional
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QLineEdit, QVBoxLayout, QWidget
 
+from slaktbusken.model.event import Event
 from slaktbusken.model.person import Person
 from slaktbusken.ui.swedish_locale import (
     FILTER_MISSING_PERSON,
+    FILTER_NAMELESS_PERSON,
     FILTER_PERSON_PLACEHOLDER,
 )
+from slaktbusken.ui.widgets.person_list_widget import person_labels_with_years
 from slaktbusken.ui.widgets.person_search_widget import PersonSearchWidget
+
+
+def filter_person_labels(
+    persons: Iterable[Person], events: Optional[list[Event]] = None
+) -> dict[str, str]:
+    """Display text per person id: the standard label, never an internal id.
+
+    Uses the same helper as the standard person pickers (name with birth and
+    death years). A person without any name text gets "(namnlös person)"
+    instead of the id the standard helper would show.
+    """
+    persons = list(persons)
+    labels = person_labels_with_years(persons, events)
+    for person in persons:
+        has_name = any(
+            f"{n.given.replace('*', '')} {n.surname}".strip() for n in person.names[:1]
+        )
+        if not has_name:
+            labels[person.id] = FILTER_NAMELESS_PERSON
+    return labels
 
 
 class FilterPersonSelector(QWidget):
@@ -48,6 +71,7 @@ class FilterPersonSelector(QWidget):
 
         self._person_id: Optional[str] = None
         self._all_persons: list[Person] = []
+        self._labels: dict[str, str] = {}
         self._candidate_ids: Optional[frozenset[str]] = (
             None if candidate_ids is None else frozenset(candidate_ids)
         )
@@ -79,6 +103,7 @@ class FilterPersonSelector(QWidget):
         candidate_ids: Optional[Collection[str]] = None,
         *,
         restrict: bool | None = None,
+        events: Optional[list[Event]] = None,
     ) -> None:
         """Refresh the offered persons without changing the stored id.
 
@@ -88,8 +113,11 @@ class FilterPersonSelector(QWidget):
             restrict: Pass ``True`` with ``candidate_ids`` to set a
                 restriction; ``False`` removes it. Normally omitted: a given
                 ``candidate_ids`` implies a restriction.
+            events: All events of the project, used for the birth and death
+                years in the labels. Without them only names are shown.
         """
         self._all_persons = list(persons)
+        self._labels = filter_person_labels(self._all_persons, events)
         if restrict is False:
             self._candidate_ids = None
         elif candidate_ids is not None:
@@ -147,11 +175,13 @@ class FilterPersonSelector(QWidget):
         self._search.blockSignals(True)
         try:
             if pid is not None and any(p.id == pid for p in offered):
-                self._search.set_selected_person(pid, offered)
+                self._search.set_selected_person(
+                    pid, offered, self._labels, show_ids=False
+                )
             else:
                 # Inner widget cannot hold an unresolved id: show it empty and
                 # keep the id here.
-                self._search.set_persons(offered)
+                self._search.set_persons(offered, self._labels, show_ids=False)
                 self._search.clear_selection()
         finally:
             self._search.blockSignals(False)

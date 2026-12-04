@@ -235,6 +235,8 @@ ui/dialogs/filter_dialog/
         date_input.py          # FilterDateInput(QWidget) — line edit pair, ISO text
 ```
 
+`FilterPersonSelector` gets its display labels from the same helper as the standard person selectors (name with birth and death years taken from the events of the project), so that it never shows internal person ids (Requirements 17.16, 18.16).
+
 `EventConditionRow` is a second class inside `events_places_tab.py` because it is a repeated sub-row of the one `EventsPlacesTab` widget, not a second tab; Requirement 23.5 constrains *tab logic* to one class per tab, which this satisfies (decided, confirmed by the user; `EventsPlacesTab` is the only class implementing that tab's logic; `EventConditionRow` is a dumb, stateless row view it owns).
 
 **`FilterDialog`** holds two `FilterModel` instances, `_edited` and `_applied`, plus `_display_applied` methods:

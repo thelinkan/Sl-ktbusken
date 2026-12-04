@@ -23,6 +23,7 @@ from slaktbusken.model.filtering.filter_model import (
     PersonRelationFilter,
     RelationshipSettings,
 )
+from slaktbusken.model.event import Event
 from slaktbusken.model.person import Person
 from slaktbusken.ui.dialogs.filter_dialog.widgets.person_selector import (
     FilterPersonSelector,
@@ -137,11 +138,13 @@ class RelationshipsTab(QWidget):
         setattr(self._settings, attr, self._combos[attr].currentData())
         self.changed.emit()
 
-    def set_persons(self, persons: Iterable[Person]) -> None:
+    def set_persons(
+        self, persons: Iterable[Person], events: Optional[list[Event]] = None
+    ) -> None:
         """Refresh both person selectors; stored ids are kept."""
         persons = list(persons)
-        self._ancestor.selector.set_persons(persons)
-        self._descendant.selector.set_persons(persons)
+        self._ancestor.selector.set_persons(persons, events=events)
+        self._descendant.selector.set_persons(persons, events=events)
 
     def load_from(self, settings: RelationshipSettings) -> None:
         """Show ``settings`` in the controls without emitting ``changed``."""

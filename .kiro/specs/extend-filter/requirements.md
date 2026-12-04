@@ -382,6 +382,7 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 13. IF the Project_Data contains pedigree collapse, several paths to one person or a circular relationship, THEN THE Filter_Model SHALL terminate and SHALL return the same set of persons as a traversal that visits each person once.
 14. THE Filter_Model SHALL treat relationship types other than biological, adoptive and foster according to OQ-14.
 15. IF the selected person of a filter no longer exists in the Project_Data, THEN THE Filter_Model SHALL treat the filter as an Active_Condition that matches no person, SHALL keep the filter's other settings unchanged, and THE Filter_Dialog SHALL show a text stating that the condition refers to a missing person (OQ-17, accepted default).
+16. THE person selectors of the Ancestor_Filter, Descendant_Filter and DNA_Match_Filter SHALL show persons in the same way as the standard person selectors of the application, that is the name followed by birth and death years, for example "Anders Andersson (1870–1943)" and "Anders Andersson (1808–)", and SHALL never show an internal person id such as "person_16" in the list or in the field; persons with the same name and no years SHALL be shown as the standard selector shows them.
 
 ### Requirement 18: DNA and Clusters tab filters
 
@@ -404,6 +405,7 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 13. THE Filter_Dialog SHALL provide no filter on clusters, triangulation, chromosomes or shared amounts, except the existing Cluster_Filter (OQ-3, Resolved).
 14. THE DNA_Clusters_Tab SHALL provide the Cluster_Filter, the existing cluster name filter, with the same matching behavior as the current FilterDialog (case-insensitive substring over cluster names) and the same cluster name autocomplete suggestions for the same typed input.
 15. WHEN the Cluster_Filter has text after trimming whitespace, THE Filter_Model SHALL count the Cluster_Filter as one Active_Condition belonging to the DNA_Clusters_Tab, and WHEN the text is empty, THE Filter_Model SHALL apply no cluster restriction.
+16. THE person selector of the DNA_Match_Filter SHALL show persons as specified in Requirement 17.16 (name with birth and death years, no internal person ids), while offering only persons with at least one `DnaProfile` as in criterion 5.
 
 ### Requirement 19: Research case filters
 

@@ -306,6 +306,13 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     - Labels in `slaktbusken/ui/swedish_locale.py`: add `FILTER_SIBLINGS_LABELS` with `all` "Alla", `has_biological` "Har biologiska", `has` "Har biologiska, adoptiv och/eller foster" and `missing` "Saknar"; keep `FILTER_HAS_MISSING_LABELS` for Children and Partners; use `FILTER_SIBLINGS_LABELS` for the Siblings combo in `RelationshipsTab` (Siblings only) and for the Sidebar entry description
     - Tests: extend Property 18 with the `has_biological` option (including a parent that is biological for one side and adoptive or foster for the other); unit tests for full sibling, half-sibling, shared adoptive or foster parent, no sibling and the person itself excluded; GUI tests of the `RelationshipsTab` Siblings combo (four options and keys, Children and Partners unchanged) and the Sidebar entry text; one integration test through the dialog applying "Har biologiska" and checking the person list
     - _Requirements: 16.6, 16.9, 16.13, 24.1, 24.2, 25.3_
+
+- [x] 18. Person selector display
+  - [x] 18.1 Show birth and death years and no internal ids in the filter person selectors
+    - Implementation: in `slaktbusken/ui/dialogs/filter_dialog/widgets/person_selector.py` (`FilterPersonSelector` / `PersonSearchWidget` usage), feed the selectors through `set_persons` from `RelationshipsTab`, `DnaClustersTab` and `FilterDialog.set_project_data`, reusing the existing helper that the standard person selectors use for labels such as "Anders Andersson (1870–1943)" and "Anders Andersson (1808–)"; never show ids such as `person_16` in the list or in the field
+    - Tests: GUI tests of the label format with birth and death years, that no text contains a `person_` id, that the DNA selector restriction (only persons with a `DnaProfile`) still works, and that the missing-person indication "(saknad person)" still works
+    - _Requirements: 17.16, 18.5, 18.16, 17.15, 23.8_
+
 ## Notes
 
 - All tasks, including all tests, are required. Tasks 13.1 to 13.4 keep the existing test suite working after the API change and each is allowed by the design's "Existing tests that must change" table (OQ-3, OQ-4, Requirement 21.7).
@@ -336,7 +343,8 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     { "id": 10, "tasks": ["13.5"] },
     { "id": 11, "tasks": ["13.6"] },
     { "id": 12, "tasks": ["16.1", "16.2"] },
-    { "id": 13, "tasks": ["17.1"] }
+    { "id": 13, "tasks": ["17.1"] },
+    { "id": 14, "tasks": ["18.1"] }
   ]
 }
 ```

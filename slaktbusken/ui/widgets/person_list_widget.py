@@ -9,6 +9,8 @@ Covers Requirements 5.1–5.8, 9.4–9.6.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -59,6 +61,25 @@ def _person_display_name(person: Person, events: list[Event] | None = None) -> s
                 display = f"{display} ({b}\u2013)"
 
     return display
+
+
+def person_labels_with_years(
+    persons: Iterable[Person], events: list[Event] | None
+) -> dict[str, str]:
+    """Label of every person as the standard person pickers show it.
+
+    The same text as ``_person_display_name`` (name with birth and death
+    years, e.g. "Anders Andersson (1870–1943)" or "(1808–)"), for many persons
+    at once: the events are indexed per participant in one pass, so the cost is
+    linear in persons plus events.
+    """
+    own_events = events_by_participant(events) if events else {}
+    return {
+        person.id: _person_display_name(
+            person, own_events.get(person.id, []) if events else events
+        )
+        for person in persons
+    }
 
 
 class PersonListWidget(QWidget):

@@ -50,7 +50,9 @@ from slaktbusken.ui.dialogs.filter_dialog.sidebar import Sidebar
 from slaktbusken.ui.dialogs.filter_dialog.widgets.place_selector import (
     format_place_hierarchy,
 )
-from slaktbusken.ui.widgets.person_search_widget import _format_person_name
+from slaktbusken.ui.dialogs.filter_dialog.widgets.person_selector import (
+    filter_person_labels,
+)
 from slaktbusken.ui.swedish_locale import (
     FILTER_BUTTON_APPLY,
     FILTER_BUTTON_CANCEL,
@@ -222,6 +224,7 @@ class FilterDialog(QDialog):
         """
         persons = list(getattr(data, "persons", None) or [])
         places = list(getattr(data, "places", None) or [])
+        events = list(getattr(data, "events", None) or [])
         profiles = list(getattr(data, "dna_profiles", None) or [])
         clusters = list(getattr(data, "dna_clusters", None) or [])
 
@@ -229,18 +232,20 @@ class FilterDialog(QDialog):
         cluster_names = sorted(
             {c.name for c in clusters if getattr(c, "name", "")}, key=str.casefold
         )
-        persons_by_id = {p.id: p for p in persons}
+        person_labels = filter_person_labels(persons, events)
         places_by_id = {p.id: p for p in places}
 
         self._tabs[TAB_EVENTS_PLACES].set_places(places)  # type: ignore[attr-defined]
-        self._tabs[TAB_RELATIONSHIPS].set_persons(persons)  # type: ignore[attr-defined]
-        self._tabs[TAB_DNA_CLUSTERS].set_persons(persons, profile_person_ids)  # type: ignore[attr-defined]
+        self._tabs[TAB_RELATIONSHIPS].set_persons(persons, events)  # type: ignore[attr-defined]
+        self._tabs[TAB_DNA_CLUSTERS].set_persons(  # type: ignore[attr-defined]
+            persons, profile_person_ids, events
+        )
         self._tabs[TAB_DNA_CLUSTERS].set_cluster_names(cluster_names)  # type: ignore[attr-defined]
 
         def resolve(value: str) -> Optional[str]:
-            person = persons_by_id.get(value)
-            if person is not None:
-                return _format_person_name(person)
+            label = person_labels.get(value)
+            if label is not None:
+                return label
             place = places_by_id.get(value)
             if place is not None:
                 return format_place_hierarchy(place, places_by_id)
