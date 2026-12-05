@@ -136,6 +136,8 @@ class EventCondition:
 
 The event type combo shows "Alla händelsetyper" first, then the types in the fixed order of Requirement 10.16, using a display-order tuple of existing type keys (for example `EVENT_TYPE_DISPLAY_ORDER` in `ui/swedish_locale.py`) that is used only to sort the combo, with unlisted types appended in their existing order, so the set of types still comes from `EVENT_TYPE_LABELS` and the order elsewhere is unchanged.
 
+`EVENT_TYPE_DISPLAY_ORDER` / `ordered_event_type_items` in `ui/swedish_locale.py` is the single source for the event type display order and is used by both the filter combo and the event editor (Requirement 10.17).
+
 ### 3. `slaktbusken/model/filtering/evaluator.py` — `FilterEvaluator` and `EvaluationContext`
 
 ```python

@@ -85,7 +85,11 @@ from slaktbusken.ui.generated.ui_event_editor import Ui_EventEditor
 from slaktbusken.ui.research_gateway import ResearchSection
 from slaktbusken.ui.widgets.search_combo_box import SearchComboBox, sort_by_display_text
 from slaktbusken.services.safe_io import is_safe_media_extension, resolve_within
-from slaktbusken.ui.swedish_locale import get_event_type_label, SOURCE_QUALITY_LABELS
+from slaktbusken.ui.swedish_locale import (
+    SOURCE_QUALITY_LABELS,
+    get_event_type_label,
+    order_event_types,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -750,7 +754,7 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         """Fill combo boxes with available options from project data."""
         # Event type combo (Swedish labels, English keys as data)
         self._ui.type_combo.clear()
-        for event_type in ALL_EVENT_TYPES:
+        for event_type in order_event_types(ALL_EVENT_TYPES):
             self._ui.type_combo.addItem(get_event_type_label(event_type), event_type)
 
         # Person combo for participants (candidate list, possibly filtered to

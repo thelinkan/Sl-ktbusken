@@ -319,6 +319,11 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     - Tests: GUI test of the combo order including "Alla händelsetyper" first, unknown types last in their existing order, no duplicates, and every type of `EVENT_TYPE_LABELS` still present
     - _Requirements: 10.6, 10.11, 10.12, 10.16_
 
+  - [x] 19.2 Use the agreed event type order in the event editor and other event type selectors
+    - Implementation: fill the type combo of `slaktbusken/ui/editors/event_editor.py` through the shared ordering helper (`ordered_event_type_items` in `ui/swedish_locale.py`), which accepts the editor's own type list `ALL_EVENT_TYPES` so that types missing from `EVENT_TYPE_LABELS` keep working; types not in `EVENT_TYPE_DISPLAY_ORDER` follow the listed ones in their existing order; grep the app for other event type choice lists (combos, menus, `QInputDialog` lists) and apply the same order there; do not change which types exist, their keys or the stored data
+    - Tests: event editor combo order (listed types first in the agreed order, unlisted types after in existing order, no duplicates, all types of `ALL_EVENT_TYPES` present), the add-event dialog opened from the person editor shows the same order, and the existing event editor tests stay green
+    - _Requirements: 10.16, 10.17_
+
 - [x] 20. Test stability
   - [x] 20.1 Find and fix the heap corruption crash in the filter dialog UI tests
     - Implementation: reproduce with all `tests/test_ui/test_filter_*.py` in one pytest process, which ends with Windows fatal exception 0xc0000374 in `GeneralTab.__init__` called from `FilterDialog.__init__` in `tests/test_ui/test_filter_dialog_geometry.py`, right after the 17 tests of `test_filter_dialog_apply_cancel.py`; bisect which test or code path corrupts memory (candidates: the `sys.excepthook` swap and a raising slot connected to `filter_applied` in `FilterDialog._apply_and_emit`, `QMessageBox.warning` patches, dialogs and widgets deleted while signals are pending, `Sidebar`/`EventsPlacesTab` `deleteLater`/`setParent(None)` handling, `WindowGeometryKeeper` installed on the `QApplication` in the geometry tests); fix the cause in production code or in the tests (e.g. proper cleanup of dialogs with `close()`/`deleteLater` and `processEvents`, avoiding raising through PySide signals by catching in a Python wrapper); verify with repeated runs of the whole `tests/test_ui` folder
@@ -356,7 +361,8 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     { "id": 12, "tasks": ["16.1", "16.2"] },
     { "id": 13, "tasks": ["17.1"] },
     { "id": 14, "tasks": ["18.1", "19.1"] },
-    { "id": 15, "tasks": ["20.1"] }
+    { "id": 15, "tasks": ["19.2"] },
+    { "id": 16, "tasks": ["20.1"] }
   ]
 }
 ```

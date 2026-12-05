@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
-from typing import Optional
+from typing import Iterable, Optional
 
 from slaktbusken.model.residence import Endpoint, EndpointKind, classify_endpoint
 
@@ -135,16 +135,23 @@ EVENT_TYPE_DISPLAY_ORDER: tuple[str, ...] = (
 )
 
 
+def order_event_types(keys: Iterable[str]) -> list[str]:
+    """Order type keys by EVENT_TYPE_DISPLAY_ORDER; unlisted keys follow in
+    their given order. Duplicates are dropped."""
+    unique = list(dict.fromkeys(keys))
+    present = set(unique)
+    listed = [k for k in dict.fromkeys(EVENT_TYPE_DISPLAY_ORDER) if k in present]
+    listed_set = set(listed)
+    return listed + [k for k in unique if k not in listed_set]
+
+
 def ordered_event_type_items() -> list[tuple[str, str]]:
     """Return (key, label) pairs in display order.
 
     Keys of EVENT_TYPE_DISPLAY_ORDER come first (unknown keys skipped), then
     the remaining EVENT_TYPE_LABELS entries in their existing order.
     """
-    listed = [k for k in dict.fromkeys(EVENT_TYPE_DISPLAY_ORDER) if k in EVENT_TYPE_LABELS]
-    listed_set = set(listed)
-    rest = [k for k in EVENT_TYPE_LABELS if k not in listed_set]
-    return [(k, EVENT_TYPE_LABELS[k]) for k in listed + rest]
+    return [(k, EVENT_TYPE_LABELS[k]) for k in order_event_types(EVENT_TYPE_LABELS)]
 
 # Relationship labels (släktskapsbenämningar)
 RELATIONSHIP_LABELS: dict[str, str] = {
