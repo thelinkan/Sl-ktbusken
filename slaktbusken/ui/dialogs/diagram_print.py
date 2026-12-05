@@ -254,7 +254,11 @@ def _render_scene_to_image(
         saved_brush = scene.backgroundBrush()
         try:
             scene.setBackgroundBrush(QBrush(Qt.BrushStyle.NoBrush))
-            scene.render(painter, target, content_rect)
+            # A printout always shows box text, however small the scale.
+            from slaktbusken.ui.widgets.person_box import full_detail
+
+            with full_detail():
+                scene.render(painter, target, content_rect)
         finally:
             scene.setBackgroundBrush(saved_brush)
     finally:

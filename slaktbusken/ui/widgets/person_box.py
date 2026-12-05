@@ -7,10 +7,21 @@ PersonBoxConfig instance from settings_io.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+import re
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Iterator, Optional
 
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPen,
+    QPixmap,
+    QTransform,
+)
 from PySide6.QtWidgets import (
     QGraphicsItem,
     QGraphicsSceneHoverEvent,
@@ -73,6 +84,76 @@ _MAIN_PERSON_BORDER_COLOR = QColor(0xF3, 0x9C, 0x12)
 _TEXT_COLOR = QColor(30, 30, 30)
 _LABEL_COLOR = QColor(100, 100, 100)
 _MULTI_NAMES_COLOR = QColor("#2980B9")  # Blue marker for multiple names
+
+#: Below this level of detail (on-screen scale, 1.0 = 100%) box text is too
+#: small to read, so boxes are painted as outlines with a grey bar per text
+#: line instead. The diagram view shows its magnifier below the same zoom.
+SIMPLIFIED_LOD = 0.4
+
+
+_full_detail_depth = 0
+_lens_depth = 0
+
+# Fonts for boxes inside the magnifier: name and years only, larger than the
+# normal 9 pt so they read well at the lens's reduced scale. They shrink to fit
+# a box that is too low for both lines.
+_LENS_NAME_POINT_SIZE = 13
+_LENS_YEARS_POINT_SIZE = 11
+_YEAR_RE = re.compile(r"\b(\d{3,4})\b")
+
+
+@contextmanager
+def lens_detail() -> Iterator[None]:
+    """Paint person boxes as name + years in larger text (inside the magnifier)."""
+    global _lens_depth
+    _lens_depth += 1
+    try:
+        yield
+    finally:
+        _lens_depth -= 1
+
+
+def _year_of(date_text: Optional[str]) -> Optional[str]:
+    """The first 3-4 digit year in a formatted date, or None."""
+    if not date_text:
+        return None
+    match = _YEAR_RE.search(date_text)
+    return match.group(1) if match else None
+
+
+def lifespan_text(birth_date: Optional[str], death_date: Optional[str]) -> str:
+    """Years for a box summary: "1900–1975", "1900–" (no death), "1900–?"
+    (death without a known year), "–1975", or "" when nothing is known."""
+    birth = _year_of(birth_date) or ""
+    if death_date:
+        death = _year_of(death_date) or "?"
+    else:
+        death = ""
+    if not birth and death in ("", "?"):
+        return ""
+    return f"{birth}–{death}"
+
+
+@contextmanager
+def full_detail() -> Iterator[None]:
+    """Paint boxes with full content regardless of scale (e.g. when printing)."""
+    global _full_detail_depth
+    _full_detail_depth += 1
+    try:
+        yield
+    finally:
+        _full_detail_depth -= 1
+
+
+def is_simplified(painter: QPainter) -> bool:
+    """Whether items painted with *painter* are too small to show their text."""
+    if _full_detail_depth:
+        return False
+    transform = painter.worldTransform()
+    if not isinstance(transform, QTransform):  # e.g. a test double
+        return False
+    lod = QStyleOptionGraphicsItem.levelOfDetailFromTransform(transform)
+    return lod < SIMPLIFIED_LOD
 
 #: Candidate indicator colours (blue: confirmed, orange: possible, grey: history/rejected).
 CANDIDATE_COLOURS = {"blue": "#1E6FD9", "orange": "#E67E22", "grey": "#8A8A8A"}
@@ -201,6 +282,100 @@ class PersonBoxItem(QGraphicsItem):
         self._selected = selected
         self.update()
 
+    def _zoomed_out_pen(self) -> QPen:
+        """Border for zoomed-out drawing: only selection and main person coloured.
+
+        Ancestor/descendant marking would turn a whole antavla (all ancestors)
+        red, so those boxes get the ordinary border here.
+        """
+        if self._selected:
+            return QPen(_SELECTED_BORDER_COLOR, 2.5)
+        if self._is_main_person:
+            return QPen(_MAIN_PERSON_BORDER_COLOR, 2.5)
+        return QPen(_BORDER_COLOR, 1.0)
+
+    def _paint_lens_summary(self, painter: QPainter, rect: QRectF) -> None:
+        """Paint the box inside the magnifier: name and years in larger text.
+
+        Every box is drawn at the same slim height (the minimum box height),
+        centred on the real box so connection lines (attached at mid-height)
+        still meet it. The text is left-aligned, vertically centred, and
+        shrinks to fit if needed.
+        """
+        slim_height = min(rect.height(), _BOX_HEIGHT_MIN)
+        rect = QRectF(
+            rect.left(),
+            rect.top() + (rect.height() - slim_height) / 2,
+            rect.width(),
+            slim_height,
+        )
+        painter.setPen(self._zoomed_out_pen())
+        painter.setBrush(QBrush(_BG_COLOR))
+        painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
+
+        name = (self._display_data.get("name") or "").strip() or "(okänd)"
+        years = lifespan_text(
+            self._display_data.get("birth_date"), self._display_data.get("death_date")
+        )
+        inner = rect.adjusted(_PADDING, _PADDING / 2, -_PADDING, -_PADDING / 2)
+
+        name_size, years_size = _LENS_NAME_POINT_SIZE, _LENS_YEARS_POINT_SIZE
+        while True:
+            name_font = QFont("Segoe UI", name_size, QFont.Weight.Bold)
+            years_font = QFont("Segoe UI", years_size)
+            name_h = QFontMetrics(name_font).height()
+            years_h = QFontMetrics(years_font).height() if years else 0
+            if name_h + years_h <= inner.height() or name_size <= 7:
+                break
+            name_size -= 1
+            years_size = max(6, years_size - 1)
+
+        top = inner.top() + (inner.height() - name_h - years_h) / 2
+        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+
+        painter.setFont(name_font)
+        painter.setPen(QPen(_TEXT_COLOR))
+        elided = QFontMetrics(name_font).elidedText(
+            name, Qt.TextElideMode.ElideRight, int(inner.width())
+        )
+        painter.drawText(QRectF(inner.left(), top, inner.width(), name_h), align, elided)
+
+        if years:
+            painter.setFont(years_font)
+            painter.setPen(QPen(_LABEL_COLOR))
+            painter.drawText(
+                QRectF(inner.left(), top + name_h, inner.width(), years_h), align, years
+            )
+
+    def _paint_simplified(self, painter: QPainter, rect: QRectF) -> None:
+        """Paint the box zoomed far out: outline plus a bar per text line.
+
+        Each bar is as long as its line's text would be, so the box keeps its
+        shape without unreadable text. Only the selection and the main person
+        keep their border colour; ancestor/descendant marking would turn a whole
+        antavla (all ancestors) red.
+        """
+        painter.setPen(self._zoomed_out_pen())
+        painter.setBrush(QBrush(_BG_COLOR))
+        painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
+
+        name_metrics = QFontMetrics(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        text_metrics = QFontMetrics(QFont("Segoe UI", 9))
+        text_x = _PADDING + self._get_photo_text_offset()
+        available = _BOX_WIDTH - text_x - _PADDING
+        bar_height = _LINE_HEIGHT * 0.2
+        painter.setPen(Qt.PenStyle.NoPen)
+        for i, line in enumerate(self._lines):
+            if i >= self._cluster_line_start:
+                break
+            if not line.strip():
+                continue
+            metrics = name_metrics if i == 0 else text_metrics
+            width = min(available, metrics.horizontalAdvance(line))
+            y = _PADDING + i * _LINE_HEIGHT + (_LINE_HEIGHT - bar_height) / 2
+            painter.setBrush(QBrush(_TEXT_COLOR if i == 0 else _LABEL_COLOR))
+            painter.drawRect(QRectF(text_x, y, width, bar_height))
+
     def boundingRect(self) -> QRectF:
         """Return the bounding rectangle of this item.
 
@@ -246,6 +421,15 @@ class PersonBoxItem(QGraphicsItem):
             pen = QPen(_DESCENDANT_BORDER_COLOR, 2.0)
         else:
             pen = QPen(_BORDER_COLOR, 1.0)
+
+        if _lens_depth:
+            self._paint_lens_summary(painter, rect)
+            return
+
+        if is_simplified(painter):
+            self._paint_simplified(painter, rect)
+            return
+
         painter.setPen(pen)
         painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
 

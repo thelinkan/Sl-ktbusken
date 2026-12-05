@@ -118,6 +118,8 @@ class PlaceholderBoxItem(QGraphicsItem):
         """
         rect = QRectF(0, 0, _BOX_WIDTH, _BOX_HEIGHT)
 
+        from slaktbusken.ui.widgets.person_box import is_simplified
+
         # Background
         painter.setBrush(QBrush(_BG_COLOR))
 
@@ -126,6 +128,10 @@ class PlaceholderBoxItem(QGraphicsItem):
         pen.setDashPattern(_DASH_PATTERN)
         painter.setPen(pen)
         painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
+
+        if is_simplified(painter):
+            # Too small to read (see person_box.SIMPLIFIED_LOD): outline only.
+            return
 
         # "+" symbol
         plus_font = QFont("Segoe UI", 16, QFont.Weight.Bold)

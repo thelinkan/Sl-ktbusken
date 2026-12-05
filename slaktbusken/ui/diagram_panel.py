@@ -11,9 +11,10 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QKeyEvent, QPainter
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QCursor, QKeyEvent, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
+    QApplication,
     QGraphicsItem,
     QGraphicsScene,
     QGraphicsView,
@@ -44,6 +45,12 @@ logger = logging.getLogger(__name__)
 _MIN_ZOOM = 0.01
 _MAX_ZOOM = 4.0
 _ZOOM_STEP = 1.15  # Each wheel notch scales by 15%
+
+# Magnifier shown under the mouse when zoomed out so far that the boxes are
+# drawn as plain rectangles (below person_box.SIMPLIFIED_LOD).
+_LENS_DIAMETER = 240  # pixels
+_LENS_CLICK_ZOOM = 1.0  # clicking in the magnifier zooms here (removes the lens)
+_LENS_SCALE = 0.6  # scene scale inside the lens (1.0 = 100%); above SIMPLIFIED_LOD so text shows
 
 
 class ZoomableGraphicsView(QGraphicsView):
@@ -79,6 +86,133 @@ class ZoomableGraphicsView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        # Magnifier: follows the mouse (tracked without a button pressed).
+        self._lens_pos: Optional[QPoint] = None
+        self._lens_press_pos: Optional[QPoint] = None
+        self.viewport().setMouseTracking(True)
+
+    # ------------------------------------------------------------------
+    # Magnifier
+    # ------------------------------------------------------------------
+
+    def _zoomed_out_for_lens(self) -> bool:
+        """Whether boxes are drawn simplified, so the magnifier is useful."""
+        from slaktbusken.ui.widgets.person_box import SIMPLIFIED_LOD
+
+        return self._zoom_factor < SIMPLIFIED_LOD
+
+    def lens_visible(self) -> bool:
+        """Whether the magnifier is currently drawn."""
+        return self._lens_pos is not None and self._zoomed_out_for_lens()
+
+    @staticmethod
+    def _lens_rect(pos: QPoint) -> QRect:
+        """The lens circle's bounding square in viewport pixels."""
+        radius = _LENS_DIAMETER // 2
+        return QRect(pos.x() - radius, pos.y() - radius, _LENS_DIAMETER, _LENS_DIAMETER)
+
+    def _update_lens_area(self, pos: Optional[QPoint]) -> None:
+        """Repaint the viewport area a lens at *pos* covers (with its ring)."""
+        if pos is not None:
+            self.viewport().update(self._lens_rect(pos).adjusted(-4, -4, 4, 4))
+
+    def set_lens_position(self, pos: Optional[QPoint]) -> None:
+        """Move the magnifier to *pos* (viewport pixels), or hide it with None."""
+        old = self._lens_pos
+        self._lens_pos = QPoint(pos) if pos is not None else None
+        if self._zoomed_out_for_lens():
+            self._update_lens_area(old)
+            self._update_lens_area(self._lens_pos)
+
+    def zoom_in_at(self, pos: QPoint, factor: float = _LENS_CLICK_ZOOM) -> None:
+        """Zoom to *factor*, keeping the scene point at *pos* under *pos*."""
+        scene_point = self.mapToScene(pos)
+        self.set_zoom(factor)
+        moved = self.mapFromScene(scene_point) - pos
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + moved.x())
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + moved.y())
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        """Remember a left press inside the magnifier (a click there zooms in)."""
+        if event.button() == Qt.MouseButton.LeftButton and self.lens_visible():
+            self._lens_press_pos = event.position().toPoint()
+        else:
+            self._lens_press_pos = None
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        """A click (not a drag) in the magnifier zooms in on that spot.
+
+        A press-and-drag still pans, so moving around zoomed out keeps working.
+        """
+        super().mouseReleaseEvent(event)
+        press = self._lens_press_pos
+        self._lens_press_pos = None
+        if press is None or event.button() != Qt.MouseButton.LeftButton:
+            return
+        release = event.position().toPoint()
+        if (release - press).manhattanLength() < QApplication.startDragDistance():
+            self.zoom_in_at(release)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        """Track the mouse for the magnifier."""
+        self.set_lens_position(event.position().toPoint())
+        super().mouseMoveEvent(event)
+
+    def viewportEvent(self, event: QEvent) -> bool:  # noqa: N802 - Qt override
+        """Hide the magnifier when the mouse leaves the diagram."""
+        if event.type() == QEvent.Type.Leave:
+            self.set_lens_position(None)
+        return super().viewportEvent(event)
+
+    def scrollContentsBy(self, dx: int, dy: int) -> None:  # noqa: N802 - Qt override
+        """Repaint fully while the lens shows: scrolling would shift its pixels."""
+        super().scrollContentsBy(dx, dy)
+        if self.lens_visible():
+            self.viewport().update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+        """Paint the diagram, then the magnifier on top when zoomed far out."""
+        super().paintEvent(event)
+        if self.lens_visible():
+            self._paint_lens()
+
+    def _paint_lens(self) -> None:
+        """Render the scene around the mouse at readable scale in a circle.
+
+        The scene point under the mouse stays under the mouse, so the lens
+        magnifies exactly what the cursor points at.
+        """
+        scene = self.scene()
+        if scene is None or self._lens_pos is None:
+            return
+        target = QRectF(self._lens_rect(self._lens_pos))
+        center = self.mapToScene(self._lens_pos)
+        half = _LENS_DIAMETER / (2.0 * _LENS_SCALE)
+        source = QRectF(center.x() - half, center.y() - half, 2 * half, 2 * half)
+
+        painter = QPainter(self.viewport())
+        painter.setRenderHints(self.renderHints())
+        clip = QPainterPath()
+        clip.addEllipse(target)
+        painter.save()
+        painter.setClipPath(clip)
+        background = scene.backgroundBrush()
+        if background.style() == Qt.BrushStyle.NoBrush:
+            background = self.palette().brush(QPalette.ColorRole.Base)
+        painter.fillRect(target, background)
+        from slaktbusken.ui.widgets.person_box import lens_detail
+
+        with lens_detail():
+            scene.render(painter, target, source)
+        painter.restore()
+
+        # Ring around the lens.
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Mid), 3))
+        painter.drawEllipse(target.adjusted(1.5, 1.5, -1.5, -1.5))
+        painter.end()
 
     @property
     def zoom_factor(self) -> float:
@@ -593,7 +727,14 @@ class DiagramPanel(QWidget):
                 elif isinstance(item, PlaceholderBoxItem):
                     role_str = item.role.name.lower()
                     family_id = item.family_id or ""
+                    # Zoomed out with the magnifier: after the person is added
+                    # (the dialog and redraw run inside this emit), move the
+                    # cursor and magnifier to where the new box ended up.
+                    follow = self._view.lens_visible()
+                    shown_before = self._shown_person_ids() if follow else set()
                     self.placeholder_clicked.emit(role_str, family_id)
+                    if follow:
+                        self._follow_added_person(shown_before)
                     return True
             elif event.button() == Qt.MouseButton.RightButton:
                 pos = event.position().toPoint()
@@ -613,6 +754,37 @@ class DiagramPanel(QWidget):
                 return True
 
         return super().eventFilter(obj, event)
+
+    def _shown_person_ids(self) -> set[str]:
+        """Ids of the persons that have a box in the current diagram."""
+        return {
+            item.person_id
+            for item in self._scene.items()
+            if isinstance(item, PersonBoxItem)
+        }
+
+    def _follow_added_person(self, shown_before: set[str]) -> None:
+        """Move the cursor and magnifier onto a box that was not shown before.
+
+        Used after adding a relative from a placeholder while zoomed out: the
+        redraw can move things around, so the new person is found by id rather
+        than by the placeholder's old position. Does nothing if no person was
+        added (e.g. the dialog was cancelled).
+        """
+        new_boxes = [
+            item
+            for item in self._scene.items()
+            if isinstance(item, PersonBoxItem) and item.person_id not in shown_before
+        ]
+        if not new_boxes:
+            return
+        center = new_boxes[0].sceneBoundingRect().center()
+        view = self._view
+        if not view.viewport().rect().contains(view.mapFromScene(center)):
+            view.centerOn(center)
+        pos = view.mapFromScene(center)
+        QCursor.setPos(view.viewport().mapToGlobal(pos))
+        view.set_lens_position(pos)
 
     def _on_scene_selection_changed(self) -> None:
         """Hantera förändringar i scenens markering.
