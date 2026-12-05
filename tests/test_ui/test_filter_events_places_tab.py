@@ -290,10 +290,53 @@ def test_event_type_list_and_labels(env):
     combo = tab._rows[0].event_type
     items = [(combo.itemData(i), combo.itemText(i)) for i in range(combo.count())]
     assert items[0] == (EVENT_TYPE_ALL, sv.FILTER_ALL_EVENT_TYPES)
-    assert items[1:] == list(sv.EVENT_TYPE_LABELS.items())
+    assert items[1:] == sv.ordered_event_type_items()
+    assert sorted(k for k, _ in items[1:]) == sorted(sv.EVENT_TYPE_LABELS)
     cond = tab._rows[0].condition_type
     assert [cond.itemText(i) for i in range(cond.count())] == list(
         sv.CONDITION_TYPE_LABELS.values()
     )
     assert tab._add_button.text() == f"+ {sv.FILTER_ADD_CONDITION}"
     assert tab._rows[0].remove_button.text() == sv.FILTER_REMOVE_CONDITION
+
+
+EXPECTED_EVENT_TYPE_ORDER = [
+    "Födelse", "Dop", "Förlovning", "Vigsel", "Död", "Begravning", "Flytt",
+    "Emigration", "Immigration", "Adoption", "Adoption upphörde", "Fosterhem",
+    "Fosterhem upphörde", "Konfirmation", "Välsignelse", "Kremering", "Examen",
+    "Folkräkning", "Namnbyte", "Pension", "Testamente", "Skilsmässa",
+    "Skilsmässoansökan", "Första nattvarden", "Anpassad individuell händelse",
+    "Anpassad familjehändelse",
+]
+
+
+def test_event_type_combo_order_requirement_10_16(env):
+    tab, _ = env
+    tab._add_button.click()
+    combo = tab._rows[0].event_type
+    texts = [combo.itemText(i) for i in range(combo.count())]
+    keys = [combo.itemData(i) for i in range(combo.count())]
+    assert texts[0] == sv.FILTER_ALL_EVENT_TYPES
+    n = len(EXPECTED_EVENT_TYPE_ORDER)
+    assert texts[1 : 1 + n] == EXPECTED_EVENT_TYPE_ORDER
+    # Unlisted types follow in their existing EVENT_TYPE_LABELS order.
+    listed = set(sv.EVENT_TYPE_DISPLAY_ORDER)
+    assert keys[1 + n :] == [k for k in sv.EVENT_TYPE_LABELS if k not in listed]
+    assert len(set(keys)) == len(keys)
+    assert set(keys[1:]) == set(sv.EVENT_TYPE_LABELS)
+
+
+def test_display_order_tuple_has_only_existing_unique_keys():
+    order = sv.EVENT_TYPE_DISPLAY_ORDER
+    assert len(set(order)) == len(order)
+    assert all(k in sv.EVENT_TYPE_LABELS for k in order)
+
+
+def test_ordered_items_skip_unknown_keys(monkeypatch):
+    monkeypatch.setattr(
+        sv, "EVENT_TYPE_DISPLAY_ORDER", ("nonexistent", "death", "birth")
+    )
+    items = sv.ordered_event_type_items()
+    assert [k for k, _ in items[:2]] == ["death", "birth"]
+    assert "nonexistent" not in dict(items)
+    assert len(items) == len(sv.EVENT_TYPE_LABELS)

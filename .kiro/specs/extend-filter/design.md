@@ -134,6 +134,8 @@ class EventCondition:
 
 `EventsPlacesSettings.conditions: list[EventCondition]`, capped at `MAXIMUM_EVENT_CONDITIONS = 20` by `add_condition()`, which returns `bool` (`False` when already full, Requirement 1.7) instead of raising, so the dialog can disable the add control without a try/except.
 
+The event type combo shows "Alla händelsetyper" first, then the types in the fixed order of Requirement 10.16, using a display-order tuple of existing type keys (for example `EVENT_TYPE_DISPLAY_ORDER` in `ui/swedish_locale.py`) that is used only to sort the combo, with unlisted types appended in their existing order, so the set of types still comes from `EVENT_TYPE_LABELS` and the order elsewhere is unchanged.
+
 ### 3. `slaktbusken/model/filtering/evaluator.py` — `FilterEvaluator` and `EvaluationContext`
 
 ```python

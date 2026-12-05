@@ -296,11 +296,15 @@ class FilterDialog(QDialog):
         if not self._validate():
             return False
         previous = self._pair.applied
-        failure: list[BaseException] = []
+        # Only a flag is recorded, never the exception: its traceback holds
+        # this frame (and so ``self``), which would form a reference cycle
+        # that keeps the dialog alive until the cyclic garbage collector
+        # destroys it at an arbitrary point (see task 20.1).
+        failure: list[bool] = []
         previous_hook = sys.excepthook
 
         def _capture(exc_type, exc, tb) -> None:  # noqa: ANN001
-            failure.append(exc)
+            failure.append(True)
 
         try:
             if close:
@@ -314,8 +318,8 @@ class FilterDialog(QDialog):
                 self.filter_applied.emit(self._pair.applied.clone())
             finally:
                 sys.excepthook = previous_hook
-        except Exception as exc:  # noqa: BLE001
-            failure.append(exc)
+        except Exception:  # noqa: BLE001
+            failure.append(True)
         if failure:
             self._pair.applied = previous
             QMessageBox.warning(self, FILTER_DIALOG_TITLE, FILTER_ERROR_APPLY_FAILED)

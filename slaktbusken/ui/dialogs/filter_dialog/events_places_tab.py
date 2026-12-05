@@ -37,7 +37,7 @@ from slaktbusken.ui.dialogs.filter_dialog.widgets.place_selector import (
 )
 from slaktbusken.ui.swedish_locale import (
     CONDITION_TYPE_LABELS,
-    EVENT_TYPE_LABELS,
+    ordered_event_type_items,
     FILTER_ADD_CONDITION,
     FILTER_ADD_CONDITION_DISABLED_TOOLTIP,
     FILTER_ALL_EVENT_TYPES,
@@ -88,7 +88,7 @@ class EventConditionRow(QFrame):
         _fill_combo(self.condition_type, CONDITION_TYPE_LABELS)
         self.event_type = QComboBox(self)
         self.event_type.addItem(FILTER_ALL_EVENT_TYPES, EVENT_TYPE_ALL)
-        for key, text in EVENT_TYPE_LABELS.items():
+        for key, text in ordered_event_type_items():
             self.event_type.addItem(text, key)
         self.date_input = FilterDateInput(self)
         self.place = FilterPlaceSelector(places, _PLACE_EXTRAS, parent=self)

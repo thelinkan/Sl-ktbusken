@@ -313,6 +313,17 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     - Tests: GUI tests of the label format with birth and death years, that no text contains a `person_` id, that the DNA selector restriction (only persons with a `DnaProfile`) still works, and that the missing-person indication "(saknad person)" still works
     - _Requirements: 17.16, 18.5, 18.16, 17.15, 23.8_
 
+- [x] 19. Event type order
+  - [x] 19.1 Show the event types in the agreed order
+    - Implementation: add a display-order constant (tuple of existing event type keys, e.g. `EVENT_TYPE_DISPLAY_ORDER` in `slaktbusken/ui/swedish_locale.py`) and use it to order the event type combo in the Events tab (`EventConditionRow`) and anywhere else the filter lists event types: "Alla händelsetyper" first, then the types in the order of Requirement 10.16, then all other types from `EVENT_TYPE_LABELS` (and project data) in their existing order; the set of types still comes from the existing definitions and the order elsewhere in the application is unchanged
+    - Tests: GUI test of the combo order including "Alla händelsetyper" first, unknown types last in their existing order, no duplicates, and every type of `EVENT_TYPE_LABELS` still present
+    - _Requirements: 10.6, 10.11, 10.12, 10.16_
+
+- [x] 20. Test stability
+  - [x] 20.1 Find and fix the heap corruption crash in the filter dialog UI tests
+    - Implementation: reproduce with all `tests/test_ui/test_filter_*.py` in one pytest process, which ends with Windows fatal exception 0xc0000374 in `GeneralTab.__init__` called from `FilterDialog.__init__` in `tests/test_ui/test_filter_dialog_geometry.py`, right after the 17 tests of `test_filter_dialog_apply_cancel.py`; bisect which test or code path corrupts memory (candidates: the `sys.excepthook` swap and a raising slot connected to `filter_applied` in `FilterDialog._apply_and_emit`, `QMessageBox.warning` patches, dialogs and widgets deleted while signals are pending, `Sidebar`/`EventsPlacesTab` `deleteLater`/`setParent(None)` handling, `WindowGeometryKeeper` installed on the `QApplication` in the geometry tests); fix the cause in production code or in the tests (e.g. proper cleanup of dialogs with `close()`/`deleteLater` and `processEvents`, avoiding raising through PySide signals by catching in a Python wrapper); verify with repeated runs of the whole `tests/test_ui` folder
+    - _Requirements: 25.7, 25.8_
+
 ## Notes
 
 - All tasks, including all tests, are required. Tasks 13.1 to 13.4 keep the existing test suite working after the API change and each is allowed by the design's "Existing tests that must change" table (OQ-3, OQ-4, Requirement 21.7).
@@ -344,7 +355,8 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     { "id": 11, "tasks": ["13.6"] },
     { "id": 12, "tasks": ["16.1", "16.2"] },
     { "id": 13, "tasks": ["17.1"] },
-    { "id": 14, "tasks": ["18.1"] }
+    { "id": 14, "tasks": ["18.1", "19.1"] },
+    { "id": 15, "tasks": ["20.1"] }
   ]
 }
 ```

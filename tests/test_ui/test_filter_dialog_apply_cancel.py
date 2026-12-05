@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from unittest.mock import MagicMock
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtTest import QTest
 
@@ -40,14 +40,22 @@ def dlg():
     d.show()
     QApplication.processEvents()
     yield d
+    # Destroy the C++ dialog here, at a safe point. A dialog that Python keeps
+    # alive (e.g. through a mock's call_args) would otherwise be destroyed by
+    # the cyclic garbage collector at an arbitrary moment, possibly inside a
+    # Qt call of a later test, which corrupts the heap (task 20.1).
     d.close()
+    d.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.fixture
 def warn(monkeypatch):
     spy = MagicMock()
     monkeypatch.setattr(QMessageBox, "warning", spy)
-    return spy
+    yield spy
+    # The recorded calls hold the dialog (the parent argument).
+    spy.reset_mock()
 
 
 @pytest.fixture

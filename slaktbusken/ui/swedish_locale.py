@@ -103,6 +103,49 @@ EVENT_TYPE_LABELS: dict[str, str] = {
     **FAMILY_EVENT_TYPE_LABELS,
 }
 
+# Display order of event types in the filter's event type combo (Requirement
+# 10.16). Only used for sorting that combo; EVENT_TYPE_LABELS is unchanged.
+EVENT_TYPE_DISPLAY_ORDER: tuple[str, ...] = (
+    "birth",
+    "baptism",
+    "engagement",
+    "marriage",
+    "death",
+    "burial",
+    "flytt",
+    "emigration",
+    "immigration",
+    "adoption",
+    "adoption_ended",
+    "foster_home",
+    "foster_home_ended",
+    "confirmation",
+    "blessing",
+    "cremation",
+    "graduation",
+    "census",
+    "name_change",
+    "retirement",
+    "will",
+    "divorce",
+    "divorce_filed",
+    "first_communion",
+    "custom_individual_event",
+    "custom_family_event",
+)
+
+
+def ordered_event_type_items() -> list[tuple[str, str]]:
+    """Return (key, label) pairs in display order.
+
+    Keys of EVENT_TYPE_DISPLAY_ORDER come first (unknown keys skipped), then
+    the remaining EVENT_TYPE_LABELS entries in their existing order.
+    """
+    listed = [k for k in dict.fromkeys(EVENT_TYPE_DISPLAY_ORDER) if k in EVENT_TYPE_LABELS]
+    listed_set = set(listed)
+    rest = [k for k in EVENT_TYPE_LABELS if k not in listed_set]
+    return [(k, EVENT_TYPE_LABELS[k]) for k in listed + rest]
+
 # Relationship labels (släktskapsbenämningar)
 RELATIONSHIP_LABELS: dict[str, str] = {
     "father": "Far",
