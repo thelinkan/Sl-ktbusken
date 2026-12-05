@@ -41,6 +41,7 @@ from slaktbusken.services.diagram_lookup import (
     person_dna_company_ids,
 )
 from slaktbusken.services.safe_io import resolve_within
+from slaktbusken.ui.views.child_order import birth_sort_key, order_children_by_birth
 from slaktbusken.ui.views.parent_display import (
     ParentSetDisplay,
     _connection_type_for,
@@ -211,6 +212,11 @@ class FamilyView:
             siblings = [
                 cid for cid in sibling_source.children if cid != active_person_id
             ]
+
+        # Siblings are drawn by birth date; the selected person stays first.
+        siblings = order_children_by_birth(
+            siblings, lambda cid: birth_sort_key(project_data, cid)
+        )
 
         # ===================================================================
         # STEP 1: Create all sibling boxes to know their actual heights.
@@ -660,6 +666,11 @@ class FamilyView:
                             continue
                         seen_children.add(key)
                         merged_children.append((cid, fam))
+
+                merged_children = order_children_by_birth(
+                    merged_children,
+                    lambda pair: birth_sort_key(project_data, pair[0]),
+                )
 
                 child_center_x = spouse_x + _BOX_WIDTH / 2.0
 
