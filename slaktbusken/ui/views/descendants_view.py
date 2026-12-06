@@ -84,6 +84,7 @@ class DescendantsView:
         descendant_set: Optional[set[str]] = None,
         project_folder: Optional[Path] = None,
         diagram_settings: Optional[DiagramSettings] = None,
+        lineage_colors: Optional[dict[str, tuple[str, ...]]] = None,
     ) -> None:
         """Rendera ättlingsdiagrammet i scenen.
 
@@ -101,9 +102,13 @@ class DescendantsView:
                 falls back to Show_Level ``"biological"``, badge off, fallback
                 on — exactly the pre-feature behaviour, so existing callers and
                 tests keep drawing biological descendants unchanged.
+            lineage_colors: Person-ID till en eller två kantfärger (``#rrggbb``,
+                faderns sida först) för släktlinjefärgade kanter. ``None``
+                ger vanliga kanter.
         """
         self._person_boxes = []
         self._project_folder = project_folder
+        self._lineage_colors = lineage_colors
         # Resolve the parentage display settings with safe, pre-feature defaults.
         self._show_level = (
             diagram_settings.parentage_show_level
@@ -158,6 +163,8 @@ class DescendantsView:
             display_data["is_main_person"] = (
                 person.id == project_data.project.main_person_id
             )
+            if lineage_colors and person.id in lineage_colors:
+                display_data["lineage_colors"] = lineage_colors[person.id]
             box = PersonBoxItem(active_person_id, display_data, config)
             box.setPos(0, 0)
             scene.addItem(box)
@@ -363,6 +370,9 @@ class DescendantsView:
             display_data["is_main_person"] = (
                 person.id == project_data.project.main_person_id
             )
+            lineage_colors = getattr(self, "_lineage_colors", None)
+            if lineage_colors and person.id in lineage_colors:
+                display_data["lineage_colors"] = lineage_colors[person.id]
             box = PersonBoxItem(node.person_id, display_data, config)
             box.setPos(node.x, node.y)
             scene.addItem(box)

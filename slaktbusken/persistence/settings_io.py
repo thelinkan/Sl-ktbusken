@@ -78,6 +78,8 @@ class DiagramSettings:
             connection lines.
         parentage_fallback: When showing biological parents and a child has
             none, fall back to drawing its non-biological parents.
+        lineage_colors: Color person-box borders by which of the main
+            person's ancestor lines the person descends from.
     """
 
     ancestry_depth: int = 4
@@ -87,6 +89,7 @@ class DiagramSettings:
     parentage_show_level: str = "biological"
     parentage_badge: bool = False
     parentage_fallback: bool = True
+    lineage_colors: bool = False
 
 
 @dataclass
@@ -354,6 +357,7 @@ def _deserialize_settings(data: dict) -> ProjectSettings:
         parentage_show_level=diagram_data.get("parentage_show_level", "biological"),
         parentage_badge=diagram_data.get("parentage_badge", False),
         parentage_fallback=diagram_data.get("parentage_fallback", True),
+        lineage_colors=diagram_data.get("lineage_colors", False),
     )
 
     person_list_data = data.get("person_list_config", {})

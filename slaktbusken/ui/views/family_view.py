@@ -116,6 +116,7 @@ class FamilyView:
         descendant_set: Optional[set[str]] = None,
         project_folder: Optional[Path] = None,
         diagram_settings: Optional[DiagramSettings] = None,
+        lineage_colors: Optional[dict[str, tuple[str, ...]]] = None,
     ) -> None:
         """Rendera familjediagrammet i scenen.
 
@@ -131,6 +132,9 @@ class FamilyView:
                 show-level, the foster/adoptive badge, and the fallback. When
                 ``None`` the view behaves as before this feature: show-level
                 "biological", badge off, fallback on.
+            lineage_colors: Person-ID till en eller två kantfärger (``#rrggbb``,
+                faderns sida först) för släktlinjefärgade kanter. ``None``
+                ger vanliga kanter.
         """
         self._person_boxes = []
         self._placeholder_boxes = []
@@ -160,6 +164,8 @@ class FamilyView:
             display_data["is_main_person"] = (
                 person.id == project_data.project.main_person_id
             )
+            if lineage_colors and person.id in lineage_colors:
+                display_data["lineage_colors"] = lineage_colors[person.id]
             return display_data
 
         person = _find_person(project_data, active_person_id)

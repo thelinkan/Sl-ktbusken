@@ -426,6 +426,31 @@ class TestParentageDiagramSettings:
         assert result.diagram_settings.parentage_fallback is True
 
 
+class TestLineageColorsSetting:
+    """Tests for the lineage_colors DiagramSettings field in app settings."""
+
+    def test_default_is_off(self) -> None:
+        assert AppSettings().diagram_settings.lineage_colors is False
+
+    def test_round_trip_on(self, service: AppSettingsService) -> None:
+        from slaktbusken.persistence.settings_io import DiagramSettings
+
+        service.save(
+            AppSettings(diagram_settings=DiagramSettings(lineage_colors=True))
+        )
+        svc2 = AppSettingsService()
+        svc2.SETTINGS_PATH = service.SETTINGS_PATH
+        assert svc2.load().diagram_settings.lineage_colors is True
+
+    def test_missing_key_defaults_to_off(
+        self, service: AppSettingsService
+    ) -> None:
+        data = {"diagram_settings": {"ancestry_depth": 4}}
+        service.SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        service.SETTINGS_PATH.write_text(json.dumps(data), encoding="utf-8")
+        assert service.load().diagram_settings.lineage_colors is False
+
+
 class TestComparisonWindowStateSettings:
     """Tests for the comparison_window_state app setting (per-computer)."""
 

@@ -200,6 +200,25 @@ class DiagramPanel(QWidget):
         # Install event filter on the view's viewport for double-click
         self._view.viewport().installEventFilter(self)
 
+        # Förstoringsglas (works in all three views; off until switched on)
+        from slaktbusken.ui.widgets.magnifier_lens import MagnifierLens
+
+        self._magnifier = MagnifierLens(self._view)
+
+    @property
+    def magnifier(self):
+        """The magnifying glass lens of this panel."""
+        return self._magnifier
+
+    def set_magnifier_enabled(self, enabled: bool) -> None:
+        """Switch the magnifying glass on or off."""
+        self._magnifier.set_active(enabled)
+
+    def set_magnifier_settings(self, zoom_percent: int, size: str) -> None:
+        """Set the magnifying glass zoom level (percent) and size key."""
+        self._magnifier.set_zoom_percent(zoom_percent)
+        self._magnifier.set_size(size)
+
     @property
     def scene(self) -> QGraphicsScene:
         """The underlying QGraphicsScene."""
@@ -702,6 +721,34 @@ class DiagramPanel(QWidget):
                 return
             self.context_menu_action.emit(action_type, pid)
 
+    def _compute_lineage_colors(self) -> Optional[dict[str, tuple[str, ...]]]:
+        """Compute the border colors of the lineage-color mode.
+
+        Returns ``None`` when the setting is off, no project is open or no main
+        person is set, so the views draw the normal borders. The palette is
+        chosen from the lightness of the diagram background.
+        """
+        settings = self._diagram_settings
+        if (
+            self._project_data is None
+            or settings is None
+            or not getattr(settings, "lineage_colors", False)
+        ):
+            return None
+        main_person_id = self._project_data.project.main_person_id
+        if not main_person_id:
+            return None
+
+        from PySide6.QtGui import QColor
+
+        from slaktbusken.services.lineage_color_service import LineageColorService
+        from slaktbusken.ui.lineage_palette import resolve_colors
+
+        background = QColor(getattr(settings, "background_color", "") or "#f0f0f0")
+        dark_theme = background.isValid() and background.lightnessF() < 0.5
+        lineages = LineageColorService(self._project_data).compute(main_person_id)
+        return resolve_colors(lineages, dark_theme)
+
     def _refresh_diagram(self) -> None:
         """Clear and rebuild the diagram for the current state.
 
@@ -739,6 +786,8 @@ class DiagramPanel(QWidget):
                     ancestor_set = lineage.get_ancestors(main_person_id)
                     descendant_set = lineage.get_descendants(main_person_id)
 
+            lineage_colors = self._compute_lineage_colors()
+
             # One research index for all boxes of this render (diagram indicator).
             begin_diagram_render(
                 self._project_data,
@@ -762,6 +811,7 @@ class DiagramPanel(QWidget):
                     descendant_set=descendant_set,
                     project_folder=self._project_folder,
                     diagram_settings=self._diagram_settings,
+                    lineage_colors=lineage_colors,
                 )
 
                 # Enable selection on person boxes
@@ -800,6 +850,7 @@ class DiagramPanel(QWidget):
                     project_folder=self._project_folder,
                     compact=ancestry_compact,
                     diagram_settings=getattr(self, "_diagram_settings", None),
+                    lineage_colors=lineage_colors,
                 )
 
                 # Enable selection on person boxes
@@ -839,6 +890,7 @@ class DiagramPanel(QWidget):
                         if hasattr(self, "_diagram_settings")
                         else None
                     ),
+                    lineage_colors=lineage_colors,
                 )
 
                 # Aktivera markering på personrutor

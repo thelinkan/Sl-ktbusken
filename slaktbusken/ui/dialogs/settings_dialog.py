@@ -33,6 +33,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slaktbusken.persistence.app_settings_io import (
+    DEFAULT_MAGNIFIER_SIZE,
+    DEFAULT_MAGNIFIER_ZOOM,
+    MAGNIFIER_ZOOM_LEVELS,
+)
 from slaktbusken.persistence.settings_io import (
     DiagramSettings,
     PersonBoxConfig,
@@ -41,6 +46,17 @@ from slaktbusken.persistence.settings_io import (
 
 if TYPE_CHECKING:
     from slaktbusken.persistence.app_settings_io import AppSettingsService
+
+
+def _lineage_description(line_id: tuple[str, ...]) -> str:
+    """Return a Swedish description of a lineage, e.g. "Faderns mor"."""
+    names = {"F": ("far", "fars"), "M": ("mor", "mors")}
+    parts = [names[side][1] for side in line_id[:-1]]
+    parts.append(names[line_id[-1]][0])
+    text = " ".join(parts)
+    if len(line_id) == 1:
+        return "Fadern" if line_id[0] == "F" else "Modern"
+    return text.capitalize()
 
 
 class SettingsDialog(QDialog):
@@ -126,6 +142,7 @@ class SettingsDialog(QDialog):
             parentage_show_level=self._combo_parentage_show_level.currentData(),
             parentage_badge=self._check_parentage_badge.isChecked(),
             parentage_fallback=self._check_parentage_fallback.isChecked(),
+            lineage_colors=self._check_lineage_colors.isChecked(),
         )
 
     @property
@@ -159,6 +176,16 @@ class SettingsDialog(QDialog):
     def theme(self) -> str:
         """Return the selected theme from the combo box."""
         return self._theme_combo.currentData() or "system"
+
+    @property
+    def magnifier_zoom(self) -> int:
+        """Return the selected magnifying glass zoom level in percent."""
+        return int(self._magnifier_zoom_combo.currentData())
+
+    @property
+    def magnifier_size(self) -> str:
+        """Return the selected magnifying glass size key."""
+        return self._magnifier_size_combo.currentData() or DEFAULT_MAGNIFIER_SIZE
 
     # ------------------------------------------------------------------
     # Tab 1: Program
@@ -283,6 +310,37 @@ class SettingsDialog(QDialog):
 
         theme_vbox.addWidget(self._theme_combo)
         layout.addWidget(theme_group)
+
+        # Förstoringsglas group
+        magnifier_group = QGroupBox("Förstoringsglas", tab)
+        magnifier_form = QFormLayout(magnifier_group)
+
+        current_zoom = DEFAULT_MAGNIFIER_ZOOM
+        current_size = DEFAULT_MAGNIFIER_SIZE
+        if self._app_settings_service:
+            current_zoom = self._app_settings_service._settings.magnifier_zoom
+            current_size = self._app_settings_service._settings.magnifier_size
+
+        self._magnifier_zoom_combo = QComboBox()
+        for level in MAGNIFIER_ZOOM_LEVELS:
+            self._magnifier_zoom_combo.addItem(f"{level}%", level)
+        zoom_index = self._magnifier_zoom_combo.findData(current_zoom)
+        if zoom_index < 0:
+            zoom_index = self._magnifier_zoom_combo.findData(DEFAULT_MAGNIFIER_ZOOM)
+        self._magnifier_zoom_combo.setCurrentIndex(zoom_index)
+        magnifier_form.addRow("Zoom-nivå:", self._magnifier_zoom_combo)
+
+        self._magnifier_size_combo = QComboBox()
+        self._magnifier_size_combo.addItem("Stor", "large")
+        self._magnifier_size_combo.addItem("Normal", "normal")
+        self._magnifier_size_combo.addItem("Liten", "small")
+        size_index = self._magnifier_size_combo.findData(current_size)
+        if size_index < 0:
+            size_index = self._magnifier_size_combo.findData(DEFAULT_MAGNIFIER_SIZE)
+        self._magnifier_size_combo.setCurrentIndex(size_index)
+        magnifier_form.addRow("Storlek:", self._magnifier_size_combo)
+
+        layout.addWidget(magnifier_group)
 
         layout.addStretch()
 
@@ -465,6 +523,28 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(parentage_group)
 
+        # --- Släktlinjefärger group ---
+        lineage_group = QGroupBox("Släktlinjefärger", tab)
+        lineage_layout = QVBoxLayout(lineage_group)
+
+        self._check_lineage_colors = QCheckBox(
+            "Färga personrutornas kant efter släktlinje"
+        )
+        self._check_lineage_colors.setToolTip(
+            "Blodsförvanter till huvudpersonen får kantfärg efter vilken av "
+            "huvudpersonens anlinjer de härstammar från (tre generationer "
+            "bakåt). Har personen föräldrar från olika linjer delas kanten: "
+            "vänster halva är faderns linje, höger halva moderns."
+        )
+        self._check_lineage_colors.setChecked(settings.lineage_colors)
+        lineage_layout.addWidget(self._check_lineage_colors)
+
+        self._lineage_preview = self._build_lineage_preview()
+        lineage_layout.addWidget(self._lineage_preview)
+        self._update_lineage_preview()
+
+        layout.addWidget(lineage_group)
+
         # --- Bakgrundsfärg group ---
         bg_group = QGroupBox("Bakgrundsfärg", tab)
         bg_layout = QHBoxLayout(bg_group)
@@ -498,6 +578,46 @@ class SettingsDialog(QDialog):
             self._bg_color = color.name()
             self._bg_color_label.setText(self._bg_color)
             self._update_color_preview()
+            self._update_lineage_preview()
+
+    def _build_lineage_preview(self) -> QWidget:
+        """Build the palette preview: one swatch per lineage, as a tree.
+
+        The father's side is on the left and the mother's side on the right.
+        The row of parents is on top and the great-grandparents at the bottom.
+        """
+        from slaktbusken.ui.lineage_palette import MAX_GENERATIONS, all_line_ids
+
+        widget = QWidget()
+        grid = QGridLayout(widget)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(3)
+        columns = 2 ** MAX_GENERATIONS
+        self._lineage_swatches: dict[tuple[str, ...], QLabel] = {}
+        for line_id in all_line_ids():
+            generation = len(line_id)
+            span = columns // (2 ** generation)
+            index = 0
+            for side in line_id:
+                index = index * 2 + (0 if side == "F" else 1)
+            swatch = QLabel()
+            swatch.setFixedHeight(18)
+            swatch.setToolTip(_lineage_description(line_id))
+            grid.addWidget(swatch, generation - 1, index * span, 1, span)
+            self._lineage_swatches[line_id] = swatch
+        return widget
+
+    def _update_lineage_preview(self) -> None:
+        """Color the palette swatches for the current background color."""
+        from slaktbusken.ui.lineage_palette import color_for
+
+        background = QColor(self._bg_color)
+        dark_theme = background.isValid() and background.lightnessF() < 0.5
+        for line_id, swatch in self._lineage_swatches.items():
+            swatch.setStyleSheet(
+                f"background-color: {color_for(line_id, dark_theme)};"
+                " border: 1px solid #888;"
+            )
 
     def _update_color_preview(self) -> None:
         """Update the color preview label background."""

@@ -83,6 +83,7 @@ class AncestryView:
         project_folder: Optional[Path] = None,
         compact: bool = False,
         diagram_settings: Optional[DiagramSettings] = None,
+        lineage_colors: Optional[dict[str, tuple[str, ...]]] = None,
     ) -> None:
         """Rendera anordiagrammet i scenen.
 
@@ -100,6 +101,9 @@ class AncestryView:
                 Show_Level, the "foster"/"adoptiv" badge, and the Parentage_Fallback.
                 When ``None`` the view defaults to Show_Level "biological", badge off,
                 and fallback on, so existing callers/tests keep their behaviour.
+            lineage_colors: Person-ID till en eller två kantfärger (``#rrggbb``,
+                faderns sida först) för släktlinjefärgade kanter. ``None``
+                ger vanliga kanter.
         """
         self._person_boxes = []
         self._placeholder_boxes = []
@@ -228,6 +232,8 @@ class AncestryView:
                     display_data["is_main_person"] = (
                         p.id == project_data.project.main_person_id
                     )
+                    if lineage_colors and p.id in lineage_colors:
+                        display_data["lineage_colors"] = lineage_colors[p.id]
                     box = PersonBoxItem(person_id, display_data, config)
                     box_map[(gen, pos)] = box
                 else:

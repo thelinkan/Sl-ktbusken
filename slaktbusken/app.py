@@ -335,6 +335,12 @@ class Application:
         # Apply saved theme
         self._apply_theme(self.app_settings_service._settings.theme)
 
+        # Apply saved magnifying glass settings
+        startup_settings = self.app_settings_service._settings
+        self.main_window.diagram_panel.set_magnifier_settings(
+            startup_settings.magnifier_zoom, startup_settings.magnifier_size
+        )
+
         # Remember window sizes and positions (all windows, app-wide).
         self._install_window_geometry_keeper()
 
@@ -1654,6 +1660,8 @@ class Application:
         # Save all settings to app-level
         app_settings.startup_mode = dialog.startup_mode
         app_settings.theme = dialog.theme
+        app_settings.magnifier_zoom = dialog.magnifier_zoom
+        app_settings.magnifier_size = dialog.magnifier_size
         app_settings.person_box_config = dialog.person_box_config
         app_settings.diagram_settings = dialog.diagram_settings
         app_settings.person_list_config = dialog.person_list_config
@@ -1668,6 +1676,9 @@ class Application:
         panel = self.main_window.diagram_panel
         panel.set_person_box_config(app_settings.person_box_config)
         panel.set_diagram_settings(app_settings.diagram_settings)
+        panel.set_magnifier_settings(
+            app_settings.magnifier_zoom, app_settings.magnifier_size
+        )
 
         # Apply person list config
         self.main_window.person_list_panel.apply_person_list_config(

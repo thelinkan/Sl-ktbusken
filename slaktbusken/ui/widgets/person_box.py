@@ -70,6 +70,7 @@ _SELECTED_BORDER_COLOR = QColor(0, 120, 215)
 _ANCESTOR_BORDER_COLOR = QColor(0xC0, 0x39, 0x2B)
 _DESCENDANT_BORDER_COLOR = QColor(0x27, 0xAE, 0x60)
 _MAIN_PERSON_BORDER_COLOR = QColor(0xF3, 0x9C, 0x12)
+_LINEAGE_BORDER_WIDTH = 3.0
 _TEXT_COLOR = QColor(30, 30, 30)
 _LABEL_COLOR = QColor(100, 100, 100)
 _MULTI_NAMES_COLOR = QColor("#2980B9")  # Blue marker for multiple names
@@ -149,6 +150,14 @@ class PersonBoxItem(QGraphicsItem):
         self._is_ancestor: bool = bool(display_data.get("is_ancestor"))
         self._is_descendant: bool = bool(display_data.get("is_descendant"))
         self._is_main_person: bool = bool(display_data.get("is_main_person"))
+        # Släktlinjefärger (``#rrggbb``, faderns sida först). Högst två färger;
+        # två olika färger ger en delad kant, lika färger en heldragen.
+        lineage = tuple(display_data.get("lineage_colors") or ())[:2]
+        if len(lineage) == 2 and lineage[0] == lineage[1]:
+            lineage = lineage[:1]
+        self._lineage_colors: tuple[QColor, ...] = tuple(
+            QColor(c) for c in lineage
+        )
         self._lines: list[str] = []
         self._line_event_types: list[Optional[str]] = []
         self._cluster_line_start: int = 0
@@ -191,6 +200,44 @@ class PersonBoxItem(QGraphicsItem):
     def is_main_person(self) -> bool:
         """Whether this person is the main/root person of the project."""
         return self._is_main_person
+
+    @property
+    def lineage_colors(self) -> tuple[QColor, ...]:
+        """Border colors of the lineage-color mode (empty when not used).
+
+        One color gives a solid border; two give a split border with the
+        first (father's side) on the left half and the second on the right.
+        """
+        return self._lineage_colors
+
+    def _paint_lineage_border(self, painter: QPainter, rect: QRectF) -> None:
+        """Paint the lineage-colored border, solid or split left/right.
+
+        The border is inset by half a pixel so the 3 px stroke stays within the
+        item's bounding rectangle. A split border is drawn as two strokes, each
+        clipped to its half of the box.
+        """
+        inset = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+        colors = self._lineage_colors
+        if len(colors) == 1:
+            painter.setPen(QPen(colors[0], _LINEAGE_BORDER_WIDTH))
+            painter.drawRoundedRect(inset, _CORNER_RADIUS, _CORNER_RADIUS)
+            return
+
+        mid = rect.width() / 2.0
+        margin = _LINEAGE_BORDER_WIDTH
+        halves = (
+            QRectF(rect.left() - margin, rect.top() - margin,
+                   mid + margin, rect.height() + 2 * margin),
+            QRectF(rect.left() + mid, rect.top() - margin,
+                   mid + margin, rect.height() + 2 * margin),
+        )
+        for color, clip in zip(colors, halves):
+            painter.save()
+            painter.setClipRect(clip)
+            painter.setPen(QPen(color, _LINEAGE_BORDER_WIDTH))
+            painter.drawRoundedRect(inset, _CORNER_RADIUS, _CORNER_RADIUS)
+            painter.restore()
 
     def set_selected(self, selected: bool) -> None:
         """Set the visual selection state.
@@ -240,14 +287,19 @@ class PersonBoxItem(QGraphicsItem):
             pen = QPen(_SELECTED_BORDER_COLOR, 2.5)
         elif self._is_main_person:
             pen = QPen(_MAIN_PERSON_BORDER_COLOR, 2.5)
+        elif self._lineage_colors:
+            # Släktlinjefärgad kant (heldragen eller delad vänster/höger).
+            self._paint_lineage_border(painter, rect)
+            pen = None
         elif self._is_ancestor:
             pen = QPen(_ANCESTOR_BORDER_COLOR, 2.0)
         elif self._is_descendant:
             pen = QPen(_DESCENDANT_BORDER_COLOR, 2.0)
         else:
             pen = QPen(_BORDER_COLOR, 1.0)
-        painter.setPen(pen)
-        painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
+        if pen is not None:
+            painter.setPen(pen)
+            painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
 
         # Gender icon in top-right corner (Req 2.2, 2.4)
         sex = self._display_data.get("sex")

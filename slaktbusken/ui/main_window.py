@@ -275,6 +275,15 @@ class MainWindow(QMainWindow):
             self._app.show_main_person
         )
 
+        # Förstoringsglas (växlingsknapp i verktygsfältet)
+        self.action_magnifier = QAction("Förstoringsglas", self)
+        self.action_magnifier.setCheckable(True)
+        self.action_magnifier.setChecked(False)
+        self.action_magnifier.setToolTip(
+            "Visa ett förstoringsglas som följer musen i diagrammet"
+        )
+        self.action_magnifier.toggled.connect(self._toggle_magnifier)
+
         # Visa/dölj personlista
         self.action_toggle_person_list = QAction("&Personlista", self)
         self.action_toggle_person_list.setShortcut(QKeySequence("F9"))
@@ -427,6 +436,7 @@ class MainWindow(QMainWindow):
         self.toolbar.addAction(self.action_view_descendants)
         self.toolbar.addSeparator()
         self.toolbar.addAction(self.action_show_main_person)
+        self.toolbar.addAction(self.action_magnifier)
         self.toolbar.addSeparator()
         self.toolbar.addAction(self.action_print_view)
 
@@ -478,6 +488,10 @@ class MainWindow(QMainWindow):
         self.diagram_panel.person_activated.connect(
             self.person_list_panel.select_person_from_diagram
         )
+
+    def _toggle_magnifier(self, checked: bool) -> None:
+        """Switch the diagram's magnifying glass on or off."""
+        self.diagram_panel.set_magnifier_enabled(checked)
 
     def _toggle_person_list(self, visible: bool) -> None:
         """Show or hide the person list panel by collapsing the splitter.
@@ -630,6 +644,9 @@ class MainWindow(QMainWindow):
         self.action_view_ancestry.setEnabled(project_open)
         self.action_view_descendants.setEnabled(project_open)
         self.action_show_main_person.setEnabled(project_open)
+        self.action_magnifier.setEnabled(project_open)
+        if not project_open and self.action_magnifier.isChecked():
+            self.action_magnifier.setChecked(False)
         self.action_goto_selected_person.setEnabled(project_open)
         self.action_map_all_events.setEnabled(project_open)
         self.action_print_view.setEnabled(project_open)
