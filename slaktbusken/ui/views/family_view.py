@@ -49,7 +49,7 @@ from slaktbusken.ui.views.parent_display import (
     resolve_parent_display,
 )
 from slaktbusken.ui.widgets.connection_line import ConnectionLineItem, ConnectionType
-from slaktbusken.ui.widgets.person_box import PersonBoxItem, _BOX_WIDTH
+from slaktbusken.ui.widgets.person_box import PHOTO_LOAD_SIZE, PersonBoxItem, _BOX_WIDTH
 from slaktbusken.ui.widgets.research_marker import diagram_candidate_state, diagram_research_counts
 from slaktbusken.ui.widgets.placeholder_box import PlaceholderBoxItem, PlaceholderRole
 
@@ -1017,7 +1017,7 @@ def _build_display_data(
     # Load profile photo if project_folder is available
     if project_folder and person.profile_media_id:
         data["profile_photo"] = _load_media_pixmap(
-            person.profile_media_id, project_data, project_folder, size=40
+            person.profile_media_id, project_data, project_folder, size=PHOTO_LOAD_SIZE
         )
 
     # Build dna_companies list from DnaProfile records
@@ -1127,7 +1127,7 @@ def _load_media_pixmap(
     if pixmap.isNull():
         return None
 
-    if size is not None:
+    if size is not None and (pixmap.width() > size or pixmap.height() > size):
         pixmap = pixmap.scaled(
             size, size,
             Qt.AspectRatioMode.KeepAspectRatio,

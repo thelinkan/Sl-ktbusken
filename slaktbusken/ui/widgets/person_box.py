@@ -7,10 +7,20 @@ PersonBoxConfig instance from settings_io.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Optional
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QGraphicsItem,
     QGraphicsSceneHoverEvent,
@@ -51,6 +61,14 @@ _EVENT_ICON_GAP = 2.0
 # Photo and icon sizes
 _PHOTO_SIZE = 40.0
 _PHOTO_GAP = 8.0
+#: Size the views load profile photos at (fit within this square). Larger
+#: than the painted photo so it stays sharp when the diagram is zoomed.
+PHOTO_LOAD_SIZE = 192
+#: Zoom steps the photo tile is made for (view zoom times display scaling).
+_PHOTO_SCALE_STEPS = (1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
+#: A card at most this many pixels taller than the photo gets a photo that
+#: reaches the bottom border as well.
+_PHOTO_FULL_HEIGHT_SLACK = 4
 _DNA_LOGO_SIZE = 16.0
 _MULTIPLE_NAMES_ICON_SIZE = 14.0
 
@@ -158,6 +176,9 @@ class PersonBoxItem(QGraphicsItem):
         self._lineage_colors: tuple[QColor, ...] = tuple(
             QColor(c) for c in lineage
         )
+        self._photo_tile: Optional[QPixmap] = None
+        self._photo_tile_source: Optional[QPixmap] = None
+        self._photo_tile_key: Optional[tuple[float, int]] = None
         self._lines: list[str] = []
         self._line_event_types: list[Optional[str]] = []
         self._cluster_line_start: int = 0
@@ -209,6 +230,29 @@ class PersonBoxItem(QGraphicsItem):
         first (father's side) on the left half and the second on the right.
         """
         return self._lineage_colors
+
+    def _paint_border(self, painter: QPainter, rect: QRectF) -> None:
+        """Paint the card border with the pen of the current state.
+
+        Uses the painter's current brush, so the first call fills the card
+        background and a later call with no brush only redraws the outline.
+        """
+        if self._selected:
+            pen = QPen(_SELECTED_BORDER_COLOR, 2.5)
+        elif self._is_main_person:
+            pen = QPen(_MAIN_PERSON_BORDER_COLOR, 2.5)
+        elif self._lineage_colors:
+            # Släktlinjefärgad kant (heldragen eller delad vänster/höger).
+            self._paint_lineage_border(painter, rect)
+            return
+        elif self._is_ancestor:
+            pen = QPen(_ANCESTOR_BORDER_COLOR, 2.0)
+        elif self._is_descendant:
+            pen = QPen(_DESCENDANT_BORDER_COLOR, 2.0)
+        else:
+            pen = QPen(_BORDER_COLOR, 1.0)
+        painter.setPen(pen)
+        painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
 
     def _paint_lineage_border(self, painter: QPainter, rect: QRectF) -> None:
         """Paint the lineage-colored border, solid or split left/right.
@@ -283,23 +327,7 @@ class PersonBoxItem(QGraphicsItem):
         painter.setBrush(QBrush(_BG_COLOR))
 
         # Border
-        if self._selected:
-            pen = QPen(_SELECTED_BORDER_COLOR, 2.5)
-        elif self._is_main_person:
-            pen = QPen(_MAIN_PERSON_BORDER_COLOR, 2.5)
-        elif self._lineage_colors:
-            # Släktlinjefärgad kant (heldragen eller delad vänster/höger).
-            self._paint_lineage_border(painter, rect)
-            pen = None
-        elif self._is_ancestor:
-            pen = QPen(_ANCESTOR_BORDER_COLOR, 2.0)
-        elif self._is_descendant:
-            pen = QPen(_DESCENDANT_BORDER_COLOR, 2.0)
-        else:
-            pen = QPen(_BORDER_COLOR, 1.0)
-        if pen is not None:
-            painter.setPen(pen)
-            painter.drawRoundedRect(rect, _CORNER_RADIUS, _CORNER_RADIUS)
+        self._paint_border(painter, rect)
 
         # Gender icon in top-right corner (Req 2.2, 2.4)
         sex = self._display_data.get("sex")
@@ -316,8 +344,13 @@ class PersonBoxItem(QGraphicsItem):
         # Multiple names indicator in top-left corner (Req 1.1, 1.2, 1.4)
         self._paint_multiple_names_icon(painter)
 
-        # Profile photo (Req 4.1, 4.6)
-        self._paint_profile_photo(painter)
+        # Profile photo (Req 4.1, 4.6). It reaches the card's top and left
+        # border, so the outline is drawn again on top of it.
+        if self._paint_profile_photo(painter, rect):
+            painter.save()
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            self._paint_border(painter, rect)
+            painter.restore()
 
         # Compute text x-offset for profile photo (Req 4.2, 4.3, 4.4)
         photo_offset = self._get_photo_text_offset()
@@ -555,42 +588,102 @@ class PersonBoxItem(QGraphicsItem):
             return 0.0
         return _PHOTO_SIZE + _PHOTO_GAP
 
-    def _paint_profile_photo(self, painter: QPainter) -> None:
-        """Paint the profile photo thumbnail on the left side of the card.
+    def _paint_profile_photo(self, painter: QPainter, card_rect: QRectF) -> bool:
+        """Paint the profile photo in the top left corner of the card.
 
-        Draws the pre-scaled pixmap centered within a 40×40 area at
-        (_PADDING, _PADDING). The source image is scaled to fit within
-        40×40 preserving aspect ratio. If no valid photo is available,
-        nothing is drawn and no space is reserved (Req 4.1, 4.3, 4.4, 4.6).
+        The photo starts at the card's top and left border (no padding) and
+        fills a square of ``_PHOTO_SIZE + _PADDING`` pixels, so the text keeps
+        the same position as before. The image is scaled to cover the square
+        and cropped in the middle. It is clipped to the card's rounded shape,
+        so the top left corner follows the card's corner and does not stick
+        out. If no valid photo is available, nothing is drawn and no space is
+        reserved (Req 4.1, 4.3, 4.4, 4.6).
 
         Args:
             painter: The QPainter to draw with.
+            card_rect: The card's rectangle (the border's centre line).
+
+        Returns:
+            True if a photo was painted.
         """
         if not self._config.photo:
-            return
+            return False
         photo: QPixmap | None = self._display_data.get("profile_photo")
         if photo is None or photo.isNull():
-            return
+            return False
 
-        # Scale to fit within _PHOTO_SIZE x _PHOTO_SIZE preserving aspect ratio
-        scaled = photo.scaled(
-            int(_PHOTO_SIZE),
-            int(_PHOTO_SIZE),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
+        side = int(_PHOTO_SIZE + _PADDING)
+        # A card only a few pixels taller than the photo (the minimum height)
+        # lets the photo reach the bottom border too, instead of leaving a
+        # thin strip below it.
+        height = int(round(card_rect.height()))
+        photo_height = height if height - side <= _PHOTO_FULL_HEIGHT_SLACK else side
+
+        tile = self._photo_tile_for(painter, photo, side, photo_height)
+
+        # Clip to the card's rounded outline so only the top left corner
+        # (where the photo meets the corner) is rounded.
+        card_path = QPainterPath()
+        card_path.addRoundedRect(card_rect, _CORNER_RADIUS, _CORNER_RADIUS)
+        photo_path = QPainterPath()
+        photo_path.addRect(QRectF(0, 0, side, photo_height))
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.setClipPath(card_path.intersected(photo_path))
+        painter.drawPixmap(QRect(0, 0, side, photo_height), tile)
+        painter.restore()
+        return True
+
+    def _photo_tile_for(
+        self, painter: QPainter, photo: QPixmap, side: int, height: int
+    ) -> QPixmap:
+        """Return the photo scaled to cover ``side`` x ``height``, cropped in the middle.
+
+        The tile is made with as many pixels as the screen shows (the zoom of
+        the view and the display scaling), so the photo stays sharp when the
+        diagram is zoomed in. The zoom is rounded up to a few steps, and the
+        tile is kept until another step or photo is needed. It never has more
+        detail than the source image has.
+        """
+        try:
+            matrix = painter.deviceTransform()
+            scale = math.hypot(float(matrix.m11()), float(matrix.m12()))
+        except (TypeError, ValueError):
+            scale = 1.0
+        factor = next(
+            (step for step in _PHOTO_SCALE_STEPS if step >= scale),
+            _PHOTO_SCALE_STEPS[-1],
         )
+        # Source pixels per card pixel: more tile pixels than this add nothing.
+        cover = max(side / photo.width(), height / photo.height())
+        factor = min(factor, max(1.0, 1.0 / cover))
 
-        # Center the scaled pixmap within the 40×40 area
-        x_offset = (_PHOTO_SIZE - scaled.width()) / 2.0
-        y_offset = (_PHOTO_SIZE - scaled.height()) / 2.0
-
-        draw_x = _PADDING + x_offset
-        draw_y = _PADDING + y_offset
-
-        painter.drawPixmap(
-            QRectF(draw_x, draw_y, scaled.width(), scaled.height()).toRect(),
-            scaled,
-        )
+        key = (factor, height)
+        if (
+            self._photo_tile is None
+            or self._photo_tile_source is not photo
+            or self._photo_tile_key != key
+        ):
+            tile_w = max(1, round(side * factor))
+            tile_h = max(1, round(height * factor))
+            scaled = photo.scaled(
+                tile_w,
+                tile_h,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self._photo_tile = scaled.copy(
+                QRect(
+                    (scaled.width() - tile_w) // 2,
+                    (scaled.height() - tile_h) // 2,
+                    tile_w,
+                    tile_h,
+                )
+            )
+            self._photo_tile_source = photo
+            self._photo_tile_key = key
+        return self._photo_tile
 
     def _paint_name_line(self, painter: QPainter, y: float, photo_offset: float = 0.0) -> None:
         """Paint the name line with selective underline for tilltalsnamn.
