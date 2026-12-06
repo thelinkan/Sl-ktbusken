@@ -35,6 +35,9 @@ from slaktbusken.ui.dialogs.filter_dialog.widgets.date_input import FilterDateIn
 from slaktbusken.ui.dialogs.filter_dialog.widgets.place_selector import (
     FilterPlaceSelector,
 )
+from slaktbusken.ui.dialogs.filter_dialog.widgets.source_selector import (
+    FilterSourceSelector,
+)
 from slaktbusken.ui.swedish_locale import (
     CONDITION_TYPE_LABELS,
     ordered_event_type_items,
@@ -45,12 +48,14 @@ from slaktbusken.ui.swedish_locale import (
     FILTER_CAUSE_OF_DEATH_PLACEHOLDER,
     FILTER_EVENT_CONDITIONS_HEADING,
     FILTER_FIELD_PLACE,
+    FILTER_FIELD_SOURCE,
     FILTER_PLACE_OPTION_LABELS,
     FILTER_REMOVE_CONDITION,
     FILTER_SOURCE_OPTION_LABELS,
 )
 
 _PLACE_HINT = "events_places.place"
+_SOURCE_HINT = "events_places.source"
 _CONDITION_HINT_PREFIX = "events_places.condition."
 
 # Place option keys that are not a concrete place.
@@ -232,6 +237,8 @@ class EventsPlacesTab(QWidget):
         form = QFormLayout()
         self._place_filter = FilterPlaceSelector(parent=self)
         form.addRow(f"{FILTER_FIELD_PLACE}:", self._place_filter)
+        self._source_filter = FilterSourceSelector(parent=self)
+        form.addRow(f"{FILTER_FIELD_SOURCE}:", self._source_filter)
         outer.addLayout(form)
 
         header = QHBoxLayout()
@@ -250,6 +257,7 @@ class EventsPlacesTab(QWidget):
         outer.addWidget(self._scroll, 1)
 
         self._place_filter.currentIndexChanged.connect(self._on_place_changed)
+        self._source_filter.currentIndexChanged.connect(self._on_source_changed)
         self._add_button.clicked.connect(self._on_add)
 
         self.load_from(settings)
@@ -260,6 +268,12 @@ class EventsPlacesTab(QWidget):
         if self._loading:
             return
         self._settings.place_id = self._place_filter.selected_place_id()
+        self.changed.emit()
+
+    def _on_source_changed(self, _index: int) -> None:
+        if self._loading:
+            return
+        self._settings.source_id = self._source_filter.selected_source_id()
         self.changed.emit()
 
     def _on_add(self) -> None:
@@ -314,12 +328,21 @@ class EventsPlacesTab(QWidget):
         for row in self._rows:
             row.set_places(self._places)
 
+    def set_sources(self, sources: Iterable) -> None:
+        """Refresh the source selector; the stored id is kept."""
+        self._loading = True
+        try:
+            self._source_filter.set_sources(sources)
+        finally:
+            self._loading = False
+
     def load_from(self, settings: EventsPlacesSettings) -> None:
         """Show ``settings`` in the controls without emitting ``changed``."""
         self._settings = settings
         self._loading = True
         try:
             self._place_filter.set_selected_place_id(settings.place_id)
+            self._source_filter.set_selected_source_id(settings.source_id)
         finally:
             self._loading = False
         self._rebuild_rows()
@@ -339,6 +362,8 @@ class EventsPlacesTab(QWidget):
         """Focus the Place_Filter or the row named by a condition key."""
         if hint == _PLACE_HINT:
             self._place_filter.setFocus()
+        elif hint == _SOURCE_HINT:
+            self._source_filter.setFocus()
         elif hint.startswith(_CONDITION_HINT_PREFIX):
             try:
                 index = int(hint[len(_CONDITION_HINT_PREFIX):])

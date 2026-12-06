@@ -29,6 +29,7 @@ from slaktbusken.model.filtering.filter_model import (
 from slaktbusken.ui.swedish_locale import (
     FILTER_MISSING_PERSON,
     FILTER_MISSING_PLACE,
+    FILTER_MISSING_SOURCE,
     FILTER_SIDEBAR_AND_NOTE,
     FILTER_SIDEBAR_CLEAR_ALL,
     FILTER_SIDEBAR_HEADING,
@@ -43,9 +44,16 @@ _PERSON_KEYS = {
     "relationships.descendant",
     "dna_clusters.match",
 }
+_SOURCE_KEYS = {"events_places.source"}
 _VALUE_SEPARATOR = ": "
 
+# A source title is shortened to this many characters before the "…" so that
+# the entry stays within the description limit; the tooltip has the full title.
+SOURCE_TITLE_MAX_LENGTH = 60
+
 NameResolver = Callable[[str], Optional[str]]
+# Returns the full title of the source with the id, or None when unknown.
+SourceResolver = Callable[[str], Optional[str]]
 
 
 class Sidebar(QWidget):
@@ -67,6 +75,7 @@ class Sidebar(QWidget):
         super().__init__(parent)
         self._model = model
         self._name_resolver = name_resolver
+        self._source_resolver: Optional[SourceResolver] = None
 
         layout = QVBoxLayout(self)
         self._heading = QLabel()
@@ -107,6 +116,14 @@ class Sidebar(QWidget):
     def set_name_resolver(self, resolver: Optional[NameResolver]) -> None:
         self._name_resolver = resolver
 
+    def set_source_resolver(self, resolver: Optional[SourceResolver]) -> None:
+        """Set the lookup of full source titles for the source entry."""
+        self._source_resolver = resolver
+
+    def entry_tooltips(self) -> list[str]:
+        """Tooltips of the entries in order (for tests)."""
+        return [button.toolTip() for button in self._entry_buttons()]
+
     def entry_texts(self) -> list[str]:
         """Displayed descriptions in order (for tests and accessibility)."""
         return [button.text() for button in self._entry_buttons()]
@@ -134,6 +151,21 @@ class Sidebar(QWidget):
             QPushButton, "sidebarEntry", Qt.FindChildOption.FindChildrenRecursively
         )
 
+    def _source_texts(self, condition: ActiveCondition) -> tuple[str, str]:
+        """(entry text, full text) of the source entry."""
+        resolver = self._source_resolver
+        label, separator, value = condition.description.partition(_VALUE_SEPARATOR)
+        if resolver is None or not separator:
+            return condition.description, condition.tooltip or condition.description
+        title = resolver(value)
+        if title is None:
+            text = f"{label}{separator}{FILTER_MISSING_SOURCE}"
+            return text, text
+        full = f"{label}{separator}{title}"
+        if len(title) > SOURCE_TITLE_MAX_LENGTH:
+            title = title[:SOURCE_TITLE_MAX_LENGTH] + "…"
+        return truncate_description(f"{label}{separator}{title}"), full
+
     def _display_text(self, condition: ActiveCondition) -> str:
         key = condition.key
         resolver = self._name_resolver
@@ -154,11 +186,15 @@ class Sidebar(QWidget):
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
 
-        text = self._display_text(condition)
+        if condition.key in _SOURCE_KEYS:
+            text, tooltip = self._source_texts(condition)
+        else:
+            text = self._display_text(condition)
+            tooltip = condition.tooltip or text
         entry = QPushButton(text)
         entry.setObjectName("sidebarEntry")
         entry.setFlat(True)
-        entry.setToolTip(text)
+        entry.setToolTip(tooltip)
         entry.setStyleSheet("text-align: left;")
         entry.setCursor(Qt.CursorShape.PointingHandCursor)
         key = condition.key

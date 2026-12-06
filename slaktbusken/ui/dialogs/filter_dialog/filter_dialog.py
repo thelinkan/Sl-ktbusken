@@ -225,6 +225,7 @@ class FilterDialog(QDialog):
         persons = list(getattr(data, "persons", None) or [])
         places = list(getattr(data, "places", None) or [])
         events = list(getattr(data, "events", None) or [])
+        sources = list(getattr(data, "sources", None) or [])
         profiles = list(getattr(data, "dna_profiles", None) or [])
         clusters = list(getattr(data, "dna_clusters", None) or [])
 
@@ -235,7 +236,10 @@ class FilterDialog(QDialog):
         person_labels = filter_person_labels(persons, events)
         places_by_id = {p.id: p for p in places}
 
+        source_titles = {s.id: (s.title or "") for s in sources}
+
         self._tabs[TAB_EVENTS_PLACES].set_places(places)  # type: ignore[attr-defined]
+        self._tabs[TAB_EVENTS_PLACES].set_sources(sources)  # type: ignore[attr-defined]
         self._tabs[TAB_RELATIONSHIPS].set_persons(persons, events)  # type: ignore[attr-defined]
         self._tabs[TAB_DNA_CLUSTERS].set_persons(  # type: ignore[attr-defined]
             persons, profile_person_ids, events
@@ -251,7 +255,11 @@ class FilterDialog(QDialog):
                 return format_place_hierarchy(place, places_by_id)
             return None
 
+        def resolve_source(value: str) -> Optional[str]:
+            return source_titles.get(value)
+
         self._sidebar.set_name_resolver(resolve)
+        self._sidebar.set_source_resolver(resolve_source)
         self._sidebar.refresh()
 
     # -- slots --------------------------------------------------------------

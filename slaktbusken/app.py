@@ -903,23 +903,12 @@ class Application:
             )
             return
 
-        # Find all matches involving this person's profiles
-        other_profile_ids: set[str] = set()
-        for match in data.dna_matches:
-            if match.profile1_id in person_profile_ids:
-                other_profile_ids.add(match.profile2_id)
-            elif match.profile2_id in person_profile_ids:
-                other_profile_ids.add(match.profile1_id)
+        from slaktbusken.model.filtering.filter_model import FilterModel
 
-        # Resolve profile IDs to person IDs
-        matched_person_ids: set[str] = {person_id}  # Include the person themselves
-        for profile in data.dna_profiles:
-            if profile.id in other_profile_ids:
-                matched_person_ids.add(profile.person_id)
-
-        # Apply filter to person list panel
-        panel = self.main_window.person_list_panel
-        panel.apply_dna_match_filter(matched_person_ids, select_person_id=person_id)
+        model = FilterModel()
+        model.dna_clusters.dna_match_person_id = person_id
+        panel.apply_filter_model(model)
+        panel.select_person_in_list(person_id)
 
     def show_person_map(self, person_id: str) -> None:
         """Open map dialog showing places for a person's events."""
@@ -1739,11 +1728,13 @@ class Application:
 
     def _filter_persons_by_source(self, source_id: str) -> None:
         """Show only the persons connected to a source in the Personlista."""
-        from slaktbusken.services.source_stats import compute_usage_stats
+        from slaktbusken.model.filtering.filter_model import FilterModel
 
-        data = self.project_service.data
-        stats = compute_usage_stats(source_id, data.events, data.residences)
-        self.main_window.person_list_panel.apply_person_id_filter(set(stats.person_ids))
+        if self.project_service.data is None:
+            return
+        model = FilterModel()
+        model.events_places.source_id = source_id
+        self.main_window.person_list_panel.apply_filter_model(model)
 
     def show_place_editor(self) -> None:
         """Open the place editor dialog.

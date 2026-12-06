@@ -32,6 +32,7 @@ _OWNED_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
     "general.occupation": ("general", {"occupation": ""}),
     "general.notes": ("general", {"notes": ""}),
     "events_places.place": ("events_places", {"place_id": None}),
+    "events_places.source": ("events_places", {"source_id": None}),
     "relationships.biological_parents": ("relationships", {"biological_parents": "all"}),
     "relationships.children": ("relationships", {"children": "all"}),
     "relationships.partners": ("relationships", {"partners": "all"}),

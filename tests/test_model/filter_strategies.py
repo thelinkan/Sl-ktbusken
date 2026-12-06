@@ -58,6 +58,8 @@ _text = st.one_of(
 _active_text = st.text(alphabet="abcåäöABC", min_size=1, max_size=12)
 _id = st.from_regex(r"I[0-9]{1,4}", fullmatch=True)
 _optional_id = st.one_of(st.none(), _id)
+_source_id = st.from_regex(r"S[0-9]{1,4}", fullmatch=True)
+_optional_source_id = st.one_of(st.none(), _source_id)
 _date = st.one_of(st.none(), st.from_regex(r"1[5-9][0-9]{2}(-[01][0-9]-[0-3][0-9])?", fullmatch=True))
 
 
@@ -150,6 +152,7 @@ def event_condition_lists(draw: st.DrawFn) -> list[EventCondition]:
 def events_places_settings(draw: st.DrawFn) -> EventsPlacesSettings:
     return EventsPlacesSettings(
         place_id=draw(_optional_id),
+        source_id=draw(_optional_source_id),
         conditions=draw(event_condition_lists()),
     )
 
@@ -177,6 +180,7 @@ _FIELD_TARGETS: list[tuple[str, str, Any, st.SearchStrategy[Any]]] = [
     ("general", "occupation", "", _active_text),
     ("general", "notes", "", _active_text),
     ("events_places", "place_id", None, _id),
+    ("events_places", "source_id", None, _source_id),
     (
         "relationships",
         "biological_parents",

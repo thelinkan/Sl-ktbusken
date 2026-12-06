@@ -11,7 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from slaktbusken.model.dna import DnaCluster, DnaMatch, DnaProfile
-from slaktbusken.model.event import DateValue, Event, Participant, PlaceRef
+from slaktbusken.model.event import DateValue, Event, Participant, PlaceRef, SourceRef
 from slaktbusken.model.family import Family, FamilyPartner, ParentChildLink
 from slaktbusken.model.filtering.dna_eval import filter_dna_clusters
 from slaktbusken.model.filtering.evaluator import EvaluationContext
@@ -33,6 +33,7 @@ from slaktbusken.model.filtering.research_eval import filter_research
 from slaktbusken.model.person import Name, Person
 from slaktbusken.model.place import Place
 from slaktbusken.model.project import ProjectData
+from slaktbusken.model.source import Source
 from slaktbusken.ui.person_list_panel import build_person_display_list
 from tests.test_model.filter_strategies import filter_models
 from tests.test_model.legacy_filter_oracle import FilterCriteria, filter_persons
@@ -41,6 +42,8 @@ PERSONS = [f"p{i}" for i in range(6)]
 PLACES = [f"pl{i}" for i in range(5)]
 DANGLING_PERSONS = ["ghost1", "ghost2"]
 DANGLING_PLACES = ["nowhere1", "nowhere2"]
+SOURCES = ["src0", "src1"]
+DANGLING_SOURCES = ["nosrc1"]
 
 _person_ref = st.sampled_from([*PERSONS, *DANGLING_PERSONS])
 _place_ref = st.sampled_from([*PLACES, *DANGLING_PLACES])
@@ -154,6 +157,9 @@ def _projects(draw) -> ProjectData:
                 notes=draw(st.sampled_from(["", "abc", "Bonde"])),
             )
         )
+    data.sources = [
+        Source(id=sid, provider="p", source_type="t", title=sid) for sid in SOURCES
+    ]
     for pid in PLACES:
         data.places.append(
             Place(
@@ -198,6 +204,10 @@ def _projects(draw) -> ProjectData:
             date=None if year is None else DateValue(value=f"{year}-05-05", precision="day"),
             place=None if place is None else PlaceRef(place_id=place),
             cause_of_death=draw(st.sampled_from([None, "cancer"])),
+            source_refs=[
+                SourceRef(source_id=s, quality="primary")
+                for s in draw(st.lists(st.sampled_from(SOURCES), max_size=2, unique=True))
+            ],
         )
         data.events.append(event)
         if families and draw(st.booleans()):
@@ -246,6 +256,8 @@ def _models(draw) -> FilterModel:
             relation.person_id = draw(_person_ref)
     if model.dna_clusters.dna_match_person_id is not None:
         model.dna_clusters.dna_match_person_id = draw(_person_ref)
+    if model.events_places.source_id is not None:
+        model.events_places.source_id = draw(st.sampled_from([*SOURCES, *DANGLING_SOURCES]))
     if model.general.title.strip():
         model.general.title = draw(st.sampled_from(["bond", "DR", model.general.title]))
     return model
@@ -351,6 +363,7 @@ def test_property_25_evaluation_never_mutates_project_data(data, model) -> None:
 def _dangling_models(draw) -> FilterModel:
     model = draw(filter_models())
     model.events_places.place_id = draw(st.sampled_from(DANGLING_PLACES))
+    model.events_places.source_id = draw(st.sampled_from(DANGLING_SOURCES))
     model.relationships.ancestor_filter.person_id = draw(st.sampled_from(DANGLING_PERSONS))
     model.relationships.descendant_filter.person_id = draw(st.sampled_from(DANGLING_PERSONS))
     model.dna_clusters.dna_match_person_id = draw(st.sampled_from(DANGLING_PERSONS))

@@ -112,7 +112,7 @@ class ActiveCondition:
 **Neutral_State representation (Requirement 1.2).** Every field's neutral value is a sentinel that cannot also represent an active value:
 - Free text fields (given, surname, title, occupation, notes, birth surname, cause-of-death text, cluster name): `""` (after `.strip()`) is neutral; any non-blank text is active. This matches the existing `filter_persons` convention. For the Given names field the asterisk is removed before the check, so a text of only `*` and whitespace is neutral too (Requirement 7.11, OQ-27).
 - Enum-like settings (gender, Biological Parents, Children/Partners/Siblings, profile existence, place option, source option, cause-of-death option, Condition_Type, research selectors): a dedicated `ALL`/`HAS`/... value acts as the first, neutral member — modelled as `str` literals (`"all"`, `"has"`, ...) matching the existing research-filter convention (`research_existence = "all"`), not booleans, so "no restriction" is never confused with a real option.
-- Place/person selections (Place_Filter, Event_Condition place, Ancestor_Filter/Descendant_Filter person, DNA_Match_Filter person): `Optional[str]` place/person id; `None` is neutral. An empty string is never used here, which keeps "no selection" distinct from a (theoretically impossible) empty id.
+- Place/person/source selections (Place_Filter, Event_Condition place, Ancestor_Filter/Descendant_Filter person, DNA_Match_Filter person, Source_Filter `EventsPlacesSettings.source_id`): `Optional[str]` place/person/source id; `None` is neutral. An empty string is never used here, which keeps "no selection" distinct from a (theoretically impossible) empty id.
 - `Event_Condition` list: neutral is the empty list; a freshly added condition is immediately active per Requirement 10.13 (an all-neutral-fields Has condition still restricts by event type), so there is no separate "neutral individual condition" state — presence in the list is itself the active signal.
 - Dates (event condition from/to): `Optional[str]` ISO text; `None` is neutral.
 
@@ -157,6 +157,7 @@ class EvaluationContext:
     def dna_profile_ids(self, person_id: str) -> set[str]: ...
     def dna_match_persons(self, person_id: str) -> set[str]: ...
     def research_index(self) -> ResearchIndex: ...
+    def source_person_ids(self, source_id: str) -> set[str]: ...    # memoised, wraps compute_usage_stats
 
 
 class FilterEvaluator:
@@ -172,6 +173,8 @@ class FilterEvaluator:
 **Evaluation order.** `FilterEvaluator.evaluate` starts from the full person id set and narrows it by intersecting with the result of each active tab in turn (General → Events and Places → Relationships → DNA and Clusters → Research Cases), stopping early once the running set is empty. Each tab's own settings are independent AND conditions evaluated per person against the context — order within a tab does not change the result since AND is commutative, but evaluating cheap settings (string matches) before expensive ones (relationship traversal) first shrinks the candidate set for the later, costlier checks.
 
 **General tab evaluation (`general_eval`, OQ-27).** All text matching on the General tab is a case-insensitive substring test on the stripped search text (Given names, Surname, Birth surname, Title, Occupation, Notes; Requirement 7.14). For Given names, `general_eval` first removes every `*` (the call name marker, tilltalsnamn) from the search text and from each stored `Name.given` value, then applies the substring test. If the search text is empty after removing `*` and whitespace, the setting places no restriction. `Torbjörn*` therefore behaves like `Torbjörn`. The old filter compared `*` literally and matched nothing; this is the one intended difference from `filter_persons` (Requirement 21.8).
+
+**Source_Filter evaluation (Requirement 26).** `EventsPlacesSettings.source_id` is `Optional[str]`; `None` is neutral and a set id is one Active_Condition with key `events_places.source` and description `Källa: <title>` (title shortened to about 60 characters with "…", entry at most 100 characters; the full title goes to the Sidebar entry tooltip). `source_person_ids(source_id)` calls `services/source_stats.compute_usage_stats(source_id, events, residences).person_ids` once per evaluation (memoised per source id) and returns that set unchanged; the evaluator does not reimplement the usage computation. A source id that is not in `data.sources` yields the empty set, so no person matches. The Source_Filter is evaluated in the Events and Places step with the Place_Filter and the Event_Conditions. The description needs the title, so `active_conditions()` takes an optional name resolver (see section 7) and falls back to "(okänd källa)" when the resolver finds no source.
 
 ### 4. `slaktbusken/model/filtering/place_hierarchy.py` — `PlaceHierarchyIndex`
 
@@ -237,7 +240,10 @@ ui/dialogs/filter_dialog/
     widgets/
         place_selector.py     # FilterPlaceSelector(SearchComboBox)
         date_input.py          # FilterDateInput(QWidget) — line edit pair, ISO text
+        source_selector.py     # FilterSourceSelector(SearchComboBox) — sources by title
 ```
+
+**Source selector and Sidebar (Requirement 26).** `FilterSourceSelector` is a `SearchComboBox` listing the sources of the project by title with the placeholder "— Välj källa —"; `EventsPlacesTab` places it next to the Place_Filter. `FilterDialog.set_project_data` refreshes its list and keeps the stored `source_id`; an id without a source is shown as "(okänd källa)" without clearing it (Requirement 23.8 pattern). The name resolver used for Sidebar descriptions (persons, places and now sources) maps an id to its display text; for sources it returns the title. `Sidebar` entries carry an optional tooltip from `ActiveCondition` (new field `tooltip: str = ""`), set for the Source_Filter to the full title. `FilterDialog.set_applied_model(model)` (existing set-applied path used by `reset_filter_model`) sets both `_applied` and `_edited` to a clone of `model` and refreshes tabs and Sidebar, so a context action is visible in an open or later opened dialog.
 
 `FilterPersonSelector` gets its display labels from the same helper as the standard person selectors (name with birth and death years taken from the events of the project), so that it never shows internal person ids (Requirements 17.16, 18.16).
 
@@ -275,7 +281,7 @@ def _recompute_filtered_ids(self) -> set[str]:
 
 `_filtered_list` becomes derived from `_recompute_filtered_ids()` intersected with `_display_list` (to keep existing sort/display columns), instead of being produced by `filter_persons`. `refresh()` (called on every project-data change, Requirement 20.9) re-evaluates through the same path when the filtered view is showing, satisfying Requirement 22.2 (exactly one evaluation per data-change event).
 
-`apply_person_id_filter`/`apply_dna_match_filter` (the existing "Filtrera på DNA-träffar"/"Filtrera källans personer" context actions, OQ-16) are kept exactly as they are today: they still replace `_filtered_list` with a fixed id set outside the `FilterModel`, independent of `_applied_filter_model`. This is the OQ-16 "(a) keep them as they are" decision. The filter-active indicator (Requirement 20.2) reflects only `_applied_filter_model.total_count() > 0`, not these person-id filters, matching OQ-16's note that it is answered only for the `FilterModel`-driven indicator.
+**Context actions (OQ-16, Resolved).** `PersonListPanel.apply_filter_model(model)` is the one entry point used by `app.py` and by the dialog's `filter_applied` signal. It stores a clone as `_applied_filter_model`, evaluates once, switches to the filtered view, updates the button text and the counter, and tells the dialog through `set_applied_model`. `app.py` `_handle_filter_dna_matches(person_id)` returns with the existing message "Personen har inga DNA-profiler registrerade." and no change when the person has no `DnaProfile`; otherwise it builds `FilterModel()` with `dna_clusters.dna_match_person_id = person_id`, calls `apply_filter_model`, and selects the person as today. `_filter_persons_by_source(source_id)` builds `FilterModel()` with `events_places.source_id = source_id` and calls `apply_filter_model`. Both replace the whole Applied_State, so "Visa alla" and "Visa filtrerade" behave as for every filter and the project-open reset (`reset_filter_model`) clears them. `apply_person_id_filter` and `apply_dna_match_filter` are removed from `PersonListPanel`; the implementation checks for any remaining caller with a search and migrates or deletes it, and no filter on a fixed person-id set outside `FilterModel` remains. The indicator (Requirement 20.2) therefore covers these actions as well.
 
 **Filter-active indicator (Requirement 20.2, OQ-19).** `_filter_button.setText("Filter... ✓")` (a trailing checkmark; decided, confirmed by the user, over bold styling because `setText` round-trips through tests trivially and does not depend on stylesheet cascading) when `_applied_filter_model.total_count() > 0`, else `"Filter..."`.
 
@@ -307,6 +313,7 @@ classDiagram
     }
     class EventsPlacesSettings {
         +Optional~str~ place_id
+        +Optional~str~ source_id
         +list~EventCondition~ conditions
         +add_condition() bool
         +remove_condition(index)
@@ -526,7 +533,16 @@ class AppSettings:
 
 **Validates: Requirements 9.11, 17.15, 23.8**
 
+### Property 27: Source_Filter equals the usage statistics person ids
+
+*For any* `ProjectData` and *for any* source id, the evaluation of a `FilterModel` whose only Active_Condition is the Source_Filter returns exactly `compute_usage_stats(source_id, events, residences).person_ids`, and returns the empty set when the source id does not exist; `compute_usage_stats` is called at most once per evaluation for that id.
+
+**Validates: Requirements 26.2, 26.3, 26.4, 22.5**
+
 ## Property Reflection
+
+Property 27 (added for the Source_Filter) is an oracle-equivalence property against `compute_usage_stats` and covers a failure mode no other property covers.
+
 
 Reviewing the 26 properties above for redundancy:
 
@@ -700,6 +716,12 @@ No test outside this table is expected to need a behavior change; tests that exe
 | Research Cases: Actions field | Åtgärder | unchanged |
 | Research "not applicable" tooltip | Gäller inte personer som saknar forskningsärenden. | unchanged, `_RESEARCH_NOT_APPLICABLE_TIP` |
 | Generic apply failure | Filtret kunde inte tillämpas. | Req 6.15 |
+| Source_Filter field | Källa | Req 26.1; sidebar name "Källfilter" in the description "Källa: <title>" |
+| Source_Filter placeholder | — Välj källa — | Req 26.1 |
+| Missing source indication | (okänd källa) | Req 26.4 |
+| Sidebar entry, Source_Filter | Källa: <title> | title shortened to about 60 characters with "…", full title as tooltip, Req 26.7 |
+| Sidebar entry, DNA_Match_Filter from context menu | DNA-träff med: <name (years)> | Req 18.19 |
+| No DNA profile message | Personen har inga DNA-profiler registrerade. | existing text, Req 18.18 |
 
 Every entry above is either copied verbatim from an existing Swedish label already shown elsewhere in the application (`swedish_locale.py`, the current `filter_dialog.py`, or a sibling dialog's button/tooltip convention) or is a newly coined but plain, descriptive Swedish phrase following the same house style (short noun phrases for fields, imperative verbs for buttons), satisfying Requirement 24's "no raw English or internal identifier visible" rule with the single documented fallback (an unmapped event type key, Req 24.3).
 

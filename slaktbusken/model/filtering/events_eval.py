@@ -136,6 +136,9 @@ def filter_events_places(
     """
     place_id = settings.place_id
     conditions = settings.conditions
+    source_id = settings.source_id
+    if source_id is not None:
+        candidates = candidates & ctx.source_person_ids(source_id)
     if place_id is None and not conditions:
         return set(candidates)
 

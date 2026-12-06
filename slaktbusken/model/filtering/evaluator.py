@@ -17,6 +17,7 @@ from slaktbusken.relationship.graph_builder import (
     build_relationship_graph,
 )
 from slaktbusken.services.research_index import ResearchIndex
+from slaktbusken.services.source_stats import compute_usage_stats
 
 
 class EvaluationContext:
@@ -40,6 +41,7 @@ class EvaluationContext:
         self._one_hop: dict[tuple[str, str], set[str]] = {}
         self._dna_profile_ids: dict[str, set[str]] = {}
         self._dna_match_persons: dict[str, set[str]] = {}
+        self._source_person_ids: dict[str, set[str]] = {}
 
     @property
     def data(self) -> ProjectData:
@@ -184,6 +186,22 @@ class EvaluationContext:
     def biological_siblings(self, person_id: str) -> set[str]:
         """Persons sharing a parent that is biological for both."""
         return self._hop("biological_siblings", person_id)
+
+    # -- sources --------------------------------------------------------
+
+    def source_person_ids(self, source_id: str) -> set[str]:
+        """Person ids reported by ``compute_usage_stats``; empty for an unknown source."""
+        cached = self._source_person_ids.get(source_id)
+        if cached is None:
+            if any(s.id == source_id for s in self._data.sources):
+                stats = compute_usage_stats(
+                    source_id, self._data.events, self._data.residences
+                )
+                cached = set(stats.person_ids)
+            else:
+                cached = set()
+            self._source_person_ids[source_id] = cached
+        return cached
 
     # -- DNA ------------------------------------------------------------
 

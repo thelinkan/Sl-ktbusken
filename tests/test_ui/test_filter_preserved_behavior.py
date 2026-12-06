@@ -28,7 +28,7 @@ import pytest
 from PySide6.QtCore import QStringListModel, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QWidget
 
-from slaktbusken.model.dna import DnaCluster, DnaCompany, DnaProfile
+from slaktbusken.model.dna import DnaCluster, DnaCompany, DnaMatch, DnaProfile
 from slaktbusken.model.family import Family, FamilyPartner, ParentChildLink
 from slaktbusken.model.filtering.filter_evaluator import FilterEvaluator
 from slaktbusken.model.filtering.filter_model import (
@@ -445,32 +445,59 @@ class TestClusterFilter:
 
 
 class TestPersonIdFilters:
-    def test_panel_person_id_filter_and_toggle(self, qapp, tmp_path) -> None:
-        panel, counts = _panel_ctx(tmp_path, _general_project())
-        panel.apply_person_id_filter({"p2", "p4"})
+    """DNA-match and source actions go through the applied FilterModel."""
+
+    @staticmethod
+    def _with_dna(data: ProjectData) -> ProjectData:
+        data.dna_profiles = [
+            DnaProfile(id="d2", person_id="p2", company_id="c", test_type="autosomal"),
+            DnaProfile(id="d4", person_id="p4", company_id="c", test_type="autosomal"),
+        ]
+        data.dna_matches = [DnaMatch(id="m1", profile1_id="d2", profile2_id="d4")]
+        return data
+
+    @staticmethod
+    def _fake_app(panel, data):
+        return SimpleNamespace(
+            project_service=SimpleNamespace(data=data),
+            main_window=SimpleNamespace(person_list_panel=panel),
+        )
+
+    def test_dna_action_and_toggle(self, qapp, tmp_path) -> None:
+        from slaktbusken.app import Application
+
+        data = self._with_dna(_general_project())
+        panel, counts = _panel_ctx(tmp_path, data)
+        Application._handle_filter_dna_matches(self._fake_app(panel, data), "p4")
         assert _shown(panel) == ["p2", "p4"]
         assert counts[-1] == (6, 2)
         assert panel._toggle_button.text() == "Visa alla"
-        assert panel._filter_button.text() == "Filter..."  # no FilterModel applied
+        assert panel._filter_button.text() == "Filter... ✓"
         panel._toggle_button.setChecked(False)
         assert len(_shown(panel)) == 6
         assert counts[-1] == (6, None)
 
-    def test_dna_match_filter_selects_person(self, qapp, tmp_path) -> None:
-        panel, _ = _panel_ctx(tmp_path, _general_project())
-        panel.apply_dna_match_filter({"p1", "p4"}, select_person_id="p4")
-        assert _shown(panel) == ["p1", "p4"]
+    def test_dna_action_selects_person(self, qapp, tmp_path) -> None:
+        from slaktbusken.app import Application
+
+        data = self._with_dna(_general_project())
+        panel, _ = _panel_ctx(tmp_path, data)
+        Application._handle_filter_dna_matches(self._fake_app(panel, data), "p4")
+        assert _shown(panel) == ["p2", "p4"]
         assert panel.get_selected_person_id() == "p4"
 
-    def test_person_id_filter_does_not_alter_applied_filter_model(self, qapp, tmp_path) -> None:
-        panel, counts = _panel_ctx(tmp_path, _general_project())
-        panel.apply_filter_model(_title_model("dr"))
-        panel.apply_person_id_filter({"p3"})
-        assert _shown(panel) == ["p3"]
-        assert counts[-1] == (6, 1)
-        assert panel._applied_filter_model.general.title == "dr"
-        assert panel._filter_button.text() == "Filter... ✓"
+    def test_dna_action_replaces_applied_filter_model(self, qapp, tmp_path) -> None:
+        from slaktbusken.app import Application
 
+        data = self._with_dna(_general_project())
+        panel, counts = _panel_ctx(tmp_path, data)
+        panel.apply_filter_model(_title_model("dr"))
+        Application._handle_filter_dna_matches(self._fake_app(panel, data), "p2")
+        assert _shown(panel) == ["p2", "p4"]
+        assert counts[-1] == (6, 2)
+        assert panel._applied_filter_model.general.title == ""
+        assert panel._applied_filter_model.dna_clusters.dna_match_person_id == "p2"
+        assert panel._filter_button.text() == "Filter... ✓"
     def test_context_menu_entry_is_unchanged(self, qapp) -> None:
         parent = QWidget()
         menu = ContextMenuBuilder().build_person_menu("p1", None, parent)
@@ -622,7 +649,7 @@ class TestProjectFileUnchanged:
         before = _decoded(data)
         panel, _ = _panel_ctx(tmp_path, data)
         panel.apply_filter_model(_title_model("dr"))
-        panel.apply_person_id_filter({"p2"})
+        panel.apply_filter_model(_title_model("dr"))
         panel._toggle_button.setChecked(False)
         assert _decoded(data) == before
 

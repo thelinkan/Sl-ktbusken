@@ -329,6 +329,31 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     - Implementation: reproduce with all `tests/test_ui/test_filter_*.py` in one pytest process, which ends with Windows fatal exception 0xc0000374 in `GeneralTab.__init__` called from `FilterDialog.__init__` in `tests/test_ui/test_filter_dialog_geometry.py`, right after the 17 tests of `test_filter_dialog_apply_cancel.py`; bisect which test or code path corrupts memory (candidates: the `sys.excepthook` swap and a raising slot connected to `filter_applied` in `FilterDialog._apply_and_emit`, `QMessageBox.warning` patches, dialogs and widgets deleted while signals are pending, `Sidebar`/`EventsPlacesTab` `deleteLater`/`setParent(None)` handling, `WindowGeometryKeeper` installed on the `QApplication` in the geometry tests); fix the cause in production code or in the tests (e.g. proper cleanup of dialogs with `close()`/`deleteLater` and `processEvents`, avoiding raising through PySide signals by catching in a Python wrapper); verify with repeated runs of the whole `tests/test_ui` folder
     - _Requirements: 25.7, 25.8_
 
+- [x] 21. Context actions set the filter
+  - [x] 21.1 Add the Source_Filter to the model and the evaluator
+    - Add `source_id: Optional[str] = None` to `EventsPlacesSettings` (Neutral_State `None`) with an `ActiveCondition` (key `events_places.source`, tab `events_places`, description "Källa: <title>" with the title shortened to about 60 characters plus "…" so the entry stays at most 100 characters, full title in a new `tooltip` field, "(okänd källa)" when the resolver finds no source) and a reset that touches only `source_id`
+    - Add `EvaluationContext.source_person_ids(source_id)`, memoised per source id, that calls `services/source_stats.compute_usage_stats(source_id, events, residences).person_ids` once per evaluation without reimplementing it; an unknown source id gives the empty set; evaluate it in the Events and Places step of `events_eval.py`
+    - Add the labels "Källa", "— Välj källa —", "(okänd källa)" to `swedish_locale.py`
+    - Extend the shared strategies with a `source_id` setting and sources in `ProjectData`
+    - Add **Property 27: Source_Filter equals the usage statistics person ids** (Hypothesis, at least 100 examples, tagged `Feature: extend-filter, Property 27: ...`), and extend Properties 1, 2, 24, 25 and 26 generators with the new setting
+    - Add unit tests: Tab_Count and Total_Count with the Source_Filter, reset leaves other settings unchanged, description truncation to at most 100 characters, unknown source id, AND combination with the Place_Filter, one `compute_usage_stats` call per evaluation
+    - **Validates: Requirements 1.3, 1.10, 4.4, 4.8, 22.5, 26.2, 26.3, 26.4, 26.7, 26.8, 25.12**
+    - _Requirements: 1.3, 1.10, 4.4, 4.8, 22.5, 26.2, 26.3, 26.4, 26.7, 26.8, 25.12_
+  - [x] 21.2 Add the source selector and the Sidebar tooltip to the dialog
+    - Create `widgets/source_selector.py` with `FilterSourceSelector(SearchComboBox)`: sources listed by title, placeholder "— Välj källa —", an id without a source shown as "(okänd källa)" without clearing the stored id
+    - Add it to `EventsPlacesTab` next to the Place_Filter, reading and writing `EventsPlacesSettings.source_id`, with focus hint support and a change signal
+    - `FilterDialog.set_project_data` refreshes the selector with the sources and keeps the selected id; add a source entry to the name resolver used for Sidebar descriptions; `FilterDialog.set_applied_model(model)` sets `_applied` and `_edited` to clones and refreshes tabs and Sidebar
+    - `Sidebar` shows the `ActiveCondition.tooltip` as tooltip of the entry; removing the entry resets `source_id` to `None`
+    - Add GUI tests: selector contents and placeholder, selecting and clearing, refresh through `set_project_data` keeping the id, "(okänd källa)", Sidebar entry text, truncation and tooltip, click on the entry opening the Events and Places tab, remove, Tab_Count in the tab label
+    - _Requirements: 2.9, 4.4, 5.1, 5.5, 23.8, 26.1, 26.4, 26.5, 26.7, 26.8, 25.12_
+  - [x] 21.3 Build and apply the filter model in `app.py`
+    - `_handle_filter_dna_matches`: keep the message "Personen har inga DNA-profiler registrerade." and change nothing for a person without `DnaProfile`; otherwise build `FilterModel()` with `dna_clusters.dna_match_person_id` set to the right-clicked person, call `PersonListPanel.apply_filter_model` (replaces the whole Applied_State, filtered view, button "Filter... ✓", counter "(M)"), update the open dialog with `set_applied_model`, and select the person as today
+    - `_filter_persons_by_source`: build `FilterModel()` with `events_places.source_id` set to the source id and apply it the same way
+    - Remove `apply_person_id_filter` and `apply_dna_match_filter` from `PersonListPanel`; search the code base for any remaining caller and migrate or delete it
+    - Update `tests/test_ui/test_source_editor_filter_persons.py`, `tests/test_ui/test_filter_preserved_behavior.py` and `tests/test_ui/test_person_list_filter_integration.py` where they use `apply_person_id_filter` or `apply_dna_match_filter`, so they use the actions or `apply_filter_model`
+    - Add integration tests: both actions replace a previously applied filter, result equals the person plus DNA-matched persons and `compute_usage_stats(...).person_ids`, person without DNA profile changes nothing and shows the message, the dialog shows "DNA-träff med: <name (years)>" and "Källa: <title>" when open and when opened later, "Visa alla" then "Visa filtrerade" keeps the applied model, the filter is reset when a project is opened, created or closed
+    - _Requirements: 18.17, 18.18, 18.19, 18.20, 20.5, 20.10, 20.13, 20.15, 26.6, 25.8, 25.12_
+
 ## Notes
 
 - All tasks, including all tests, are required. Tasks 13.1 to 13.4 keep the existing test suite working after the API change and each is allowed by the design's "Existing tests that must change" table (OQ-3, OQ-4, Requirement 21.7).
@@ -362,7 +387,9 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     { "id": 13, "tasks": ["17.1"] },
     { "id": 14, "tasks": ["18.1", "19.1"] },
     { "id": 15, "tasks": ["19.2"] },
-    { "id": 16, "tasks": ["20.1"] }
+    { "id": 16, "tasks": ["20.1"] },
+    { "id": 17, "tasks": ["21.1"] },
+    { "id": 18, "tasks": ["21.2", "21.3"] }
   ]
 }
 ```

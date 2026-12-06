@@ -47,6 +47,8 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 - **Ancestor_Filter**: The filter on the Relationships tab that includes the ancestors of a selected person.
 - **Descendant_Filter**: The filter on the Relationships tab that includes the descendants of a selected person.
 - **DNA_Match_Filter**: The filter on the DNA_Clusters_Tab that includes persons with a registered `DnaMatch` against a selected person.
+- **Source_Filter**: The setting "Källfilter" ("Källa") on the Events and Places tab. It holds an optional source id and includes exactly the persons that `services/source_stats.compute_usage_stats(source_id, events, residences).person_ids` reports for that source.
+- **Context_Filter_Action**: One of the two actions "Filtrera på DNA-träffar" (person context menu) and "Filtrera källans personer" (Källredigerare), which set the Applied_State from a single choice.
 - **Person_List_Panel**: `PersonListPanel` in `ui/person_list_panel.py`, including the toggle button, the filter button and the person counter.
 - **Geometry_Keeper**: `WindowGeometryKeeper` in `ui/window_geometry.py`.
 - **App_Settings**: `AppSettings` in `persistence/app_settings_io.py`, stored per computer.
@@ -123,7 +125,7 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 5. THE Sidebar SHALL present all parts of one Event_Condition (event type, date range, place, source requirement and cause of death) together in exactly one entry.
 6. THE Sidebar SHALL display the text "AND" or an equivalent statement that all listed conditions are combined with AND, whenever the Sidebar lists one or more entries.
 7. THE Sidebar SHALL count an Event_Condition with event type, date range, place, source requirement and cause of death as one Active_Condition, so that it adds exactly 1 to the Total_Count.
-8. THE Sidebar SHALL count each of the following as one Active_Condition when it is not in the Neutral_State: each name field, gender, each of Title, Occupation and Notes, the Place_Filter, each Event_Condition, each of biological parents, children, partners, siblings, Ancestor_Filter and Descendant_Filter, each of profile existence, the DNA_Match_Filter and the Cluster_Filter (the Cluster_Filter counts as one Active_Condition on the DNA_Clusters_Tab), and each of the three research case selectors.
+8. THE Sidebar SHALL count each of the following as one Active_Condition when it is not in the Neutral_State: each name field, gender, each of Title, Occupation and Notes, the Place_Filter, each Event_Condition, each of biological parents, children, partners, siblings, Ancestor_Filter and Descendant_Filter, each of profile existence, the DNA_Match_Filter and the Cluster_Filter (the Cluster_Filter counts as one Active_Condition on the DNA_Clusters_Tab), the Source_Filter (one Active_Condition on the Events and Places tab), and each of the three research case selectors.
 9. WHEN the Edited_State changes, THE Sidebar SHALL update the heading count and the entry list to match the new Edited_State within 500 milliseconds, without a user action.
 10. WHEN the Edited_State has no Active_Conditions, THE Sidebar SHALL show the heading "Active filters (0)" and no condition entries.
 11. THE Sidebar SHALL show a "Clear all filters" link.
@@ -408,6 +410,10 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 14. THE DNA_Clusters_Tab SHALL provide the Cluster_Filter, the existing cluster name filter, with the same matching behavior as the current FilterDialog (case-insensitive substring over cluster names) and the same cluster name autocomplete suggestions for the same typed input.
 15. WHEN the Cluster_Filter has text after trimming whitespace, THE Filter_Model SHALL count the Cluster_Filter as one Active_Condition belonging to the DNA_Clusters_Tab, and WHEN the text is empty, THE Filter_Model SHALL apply no cluster restriction.
 16. THE person selector of the DNA_Match_Filter SHALL show persons as specified in Requirement 17.16 (name with birth and death years, no internal person ids), while offering only persons with at least one `DnaProfile` as in criterion 5.
+17. WHEN the user chooses "Filtrera på DNA-träffar" in the person context menu for a person with at least one `DnaProfile`, THE Person_List_Panel SHALL replace the whole Applied_State with a neutral Filter_Model whose DNA_Match_Filter is the right-clicked person, apply it as in Requirement 6 criteria 13 and 14, and make that person the selected person (OQ-16, Resolved).
+18. WHEN the user chooses "Filtrera på DNA-träffar" for a person without a `DnaProfile`, THE Person_List_Panel SHALL show the message "Personen har inga DNA-profiler registrerade." and SHALL leave the Applied_State, the Edited_State and the displayed list unchanged.
+19. WHEN the Filter_Dialog is open or is opened after the action of criterion 17, THE Filter_Dialog SHALL show "DNA-träff med: <name (years)>" in the DNA_Clusters_Tab and in the Sidebar, and the condition SHALL be editable and removable like any other Active_Condition.
+20. WHEN the action of criterion 17 is applied, THE Person_List_Panel SHALL show the result as the selected person plus every person with a `DnaMatch` against any `DnaProfile` of that person.
 
 ### Requirement 19: Research case filters
 
@@ -441,11 +447,12 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 7. WHEN the user switches back to the filtered view, THE Person_List_Panel SHALL show exactly the persons that match the Applied_State and SHALL update M in the person counter.
 8. THE Person_List_Panel SHALL provide no separate "clear all" button.
 9. WHEN the Project_Data changes while the filtered view is showing, THE Person_List_Panel SHALL re-evaluate the Applied_State on the Project_Data including unsaved changes, and SHALL update the list and M in the person counter.
-10. THE Person_List_Panel SHALL keep the existing person-id filters "Filtrera på DNA-träffar" and "Filtrera källans personer", with the interaction defined in OQ-16.
+10. WHEN the user chooses a Context_Filter_Action, THE Person_List_Panel SHALL replace the whole Applied_State with a neutral Filter_Model containing only the DNA_Match_Filter (Requirement 18.17) or only the Source_Filter (Requirement 26.6) respectively, show the filtered view with the button text "Filter... ✓" and the counter "Antal personer: N (M)", and SHALL use no filter on a fixed person-id set outside the Filter_Model (OQ-16, Resolved).
 11. THE Person_List_Panel SHALL keep the ancestor and descendant dots and the lineage of the main person unchanged.
 12. THE Person_List_Panel SHALL show the filter-active indication on the "Filter..." button without a count of Active_Conditions.
 13. WHEN a project is opened, created or closed, including a project that is loaded while another project is open, THE Person_List_Panel SHALL reset the Applied_State and the Edited_State of the Filter_Dialog to the Neutral_State, show all persons of the Project_Data in the person list, and remove the filter-active indication from the "Filter..." button (OQ-28, Resolved).
 14. WHEN the Person_List_Panel refreshes after an edit of the Project_Data, THE Person_List_Panel SHALL keep the Applied_State unchanged.
+15. WHEN the user switches to the all-persons view and back after a Context_Filter_Action, THE Person_List_Panel SHALL keep the Applied_State unchanged, as for every other filter.
 
 ### Requirement 21: Preservation of existing functionality
 
@@ -524,6 +531,22 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 9. THE test suite SHALL contain a test that verifies that running the Filter_Model leaves the Project_Data equal to its state before the run, and a test that verifies that a filter applied after a data change returns results based on the changed data.
 10. THE test suite SHALL include a Hypothesis property test that, for at least 100 generated valid width split values, verifies that `restore(save(x))` equals `x`.
 11. THE test suite SHALL use Hypothesis property-based tests, as the existing tests do, for the pure matching logic, and example-based tests for Qt widgets.
+12. THE test suite SHALL contain at least one automated test for each of these Requirement 26 and Context_Filter_Action items, and every test SHALL pass: Source_Filter equal to `compute_usage_stats` person ids, unknown source id, Sidebar entry truncation and tooltip, source selector refresh, both Context_Filter_Actions replacing the Applied_State, a person without DNA profile changing nothing, "Visa alla" keeping the applied model, and reset on project open.
+
+### Requirement 26: Source filter
+
+**User Story:** As a researcher, I want to filter the person list on a source, so that I see every person that a source is used for.
+
+#### Acceptance Criteria
+
+1. THE Events and Places tab SHALL provide the Source_Filter with a source selector (`SearchComboBox`) that lists the sources by title, shows the placeholder "— Välj källa —", and has no source selected by default.
+2. THE Filter_Model SHALL treat no selected source (None) as the Neutral_State of the Source_Filter and a selected source id as one Active_Condition on the Events and Places tab.
+3. WHEN a source is selected in the Source_Filter, THE Filter_Model SHALL include exactly the persons that `compute_usage_stats(source_id, events, residences).person_ids` reports for that source, evaluated once per evaluation, and SHALL NOT reimplement that computation.
+4. IF the selected source id does not exist in the Project_Data, THEN THE Filter_Model SHALL include no person, SHALL keep the Source_Filter as an Active_Condition, and THE Filter_Dialog SHALL show the source as "(okänd källa)" without clearing the stored id.
+5. WHEN the Project_Data sources change, THE Filter_Dialog SHALL refresh the source selector through `set_project_data` and keep the selected source id.
+6. WHEN the user chooses "Filtrera källans personer" in the Källredigerare, THE Person_List_Panel SHALL replace the whole Applied_State with a neutral Filter_Model whose Source_Filter is that source id, and apply it (Requirement 20.10).
+7. THE Sidebar SHALL describe the Source_Filter as "Källa: <title>", shorten the title to about 60 characters with "…" so that the entry stays at most 100 characters, and show the full title as tooltip of the entry.
+8. WHEN the user clears the Source_Filter in the selector or removes it in the Sidebar, THE Filter_Model SHALL set the Source_Filter to None and leave all other settings unchanged.
 
 ## Scope Limitations
 
@@ -646,9 +669,9 @@ The starting person of the Ancestor_Filter and Descendant_Filter is included onl
 
 ### OQ-16: Existing person-id filters
 
-**Status: Accepted default, may be revisited.**
+**Status: Resolved.** Decision (confirmed by the user): option (b) extended. Both context actions replace the whole Applied_State with a neutral Filter_Model and apply it. "Filtrera på DNA-träffar" sets the DNA_Match_Filter to the right-clicked person and selects that person; a person without DNA profile gives the message "Personen har inga DNA-profiler registrerade." and changes nothing (Requirement 18.17 to 18.20). "Filtrera källans personer" sets the new Source_Filter (Requirement 26). The separate person-id filter (`apply_person_id_filter`, `apply_dna_match_filter`) is removed or no longer used by these actions. The filter indicator and the "Visa alla" behavior are those of every filter (Requirement 20.10, 20.15).
 
-"Filtrera på DNA-träffar" (context menu) and "Filtrera källans personer" replace the filtered list with a fixed set of person ids, and the next list refresh re-evaluates the stored criteria and loses that set. They are not part of the starter.
+Original question: "Filtrera på DNA-träffar" (context menu) and "Filtrera källans personer" replace the filtered list with a fixed set of person ids, and the next list refresh re-evaluates the stored criteria and loses that set. They are not part of the starter.
 Options: (a) keep them as they are; (b) turn the DNA match menu action into a setting of the new DNA_Match_Filter and show it in the Sidebar; (c) keep both, with the person-id filters combined by AND with the Applied_State.
 Recommended: (a) now, with the existing behavior, because the starter forbids changes beyond its scope; note that the DNA context action overlaps the new DNA_Match_Filter. Confirm, and say whether the filter indicator of the main window (Requirement 20.2) must also show for these.
 

@@ -36,6 +36,7 @@ from slaktbusken.ui.swedish_locale import (
     FILTER_FIELD_PARTNERS,
     FILTER_FIELD_PLACE,
     FILTER_FIELD_SIBLINGS,
+    FILTER_FIELD_SOURCE,
     FILTER_FIELD_SURNAME,
     FILTER_FIELD_TITLE,
     FILTER_HAS_MISSING_LABELS,
@@ -103,6 +104,7 @@ class ActiveCondition:
     description: str
     reset: Callable[[], None]
     focus_hint: str
+    tooltip: str = ""
 
 
 def truncate_description(text: str) -> str:
@@ -230,6 +232,7 @@ class EventsPlacesSettings:
     """Settings of the Events and Places tab (Place_Filter and Event_Conditions)."""
 
     place_id: Optional[str] = None
+    source_id: Optional[str] = None
     conditions: list[EventCondition] = field(default_factory=list)
 
     def add_condition(self) -> bool:
@@ -263,6 +266,15 @@ class EventsPlacesSettings:
                     _reset_attrs(self, place_id=None),
                 )
             )
+        if self.source_id is not None:
+            conditions.append(
+                make_condition(
+                    "events_places.source",
+                    TAB_EVENTS_PLACES,
+                    f"{FILTER_FIELD_SOURCE}: {self.source_id}",
+                    _reset_attrs(self, source_id=None),
+                )
+            )
         for index, condition in enumerate(self.conditions):
             conditions.append(
                 make_condition(
@@ -276,6 +288,7 @@ class EventsPlacesSettings:
 
     def reset(self) -> None:
         self.place_id = None
+        self.source_id = None
         self.conditions.clear()
 
 

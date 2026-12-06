@@ -303,37 +303,127 @@ def _birth_condition():
 
 
 # ---------------------------------------------------------------------------
-# Person-id filters stay independent of the FilterModel
+# DNA-match and source actions apply a FilterModel (Requirements 18.17-18.20)
 # ---------------------------------------------------------------------------
 
 
-def test_person_id_filter_leaves_filter_model_untouched(ctx) -> None:
-    ctx.panel.apply_filter_model(_given_model())
-    ctx.panel.apply_person_id_filter({"p2", "p4"})
+def _add_dna(data: ProjectData) -> None:
+    from slaktbusken.model.dna import DnaMatch, DnaProfile
+
+    data.dna_profiles = [
+        DnaProfile(id="d2", person_id="p2", company_id="c", test_type="autosomal"),
+        DnaProfile(id="d4", person_id="p4", company_id="c", test_type="autosomal"),
+    ]
+    data.dna_matches = [DnaMatch(id="m1", profile1_id="d2", profile2_id="d4")]
+
+
+def _add_source(data: ProjectData) -> None:
+    from slaktbusken.model.event import DateValue, Event, Participant, SourceRef
+    from slaktbusken.model.source import Source
+
+    data.sources = [Source(id="s1", provider="", source_type="other", title="Kyrkbok")]
+    data.events = [
+        Event(
+            id="e1",
+            type="birth",
+            participants=[Participant(person_id="p2", role="child")],
+            date=DateValue(
+                value="1850",
+                precision="year",
+                source_refs=[SourceRef(source_id="s1", quality="high")],
+            ),
+        ),
+        Event(id="e2", type="birth", participants=[Participant(person_id="p3", role="child")]),
+    ]
+
+def _app_fake(ctx: _Panel):
+    return SimpleNamespace(
+        project_service=ctx.project_service,
+        main_window=SimpleNamespace(person_list_panel=ctx.panel),
+    )
+
+
+def _dna_action(ctx: _Panel, person_id: str) -> None:
+    from slaktbusken.app import Application
+
+    Application._handle_filter_dna_matches(_app_fake(ctx), person_id)
+
+
+def test_dna_action_applies_model_and_selects_person(ctx) -> None:
+    _add_dna(ctx.data)
+    ctx.panel.refresh()
+    _dna_action(ctx, "p4")
+    model = ctx.panel._applied_filter_model
+    assert model.dna_clusters.dna_match_person_id == "p4"
+    assert model.total_count() == 1
+    assert ctx.panel._filter_button.text() == BUTTON_ACTIVE
+    assert ctx.panel._toggle_button.text() == TOGGLE_ALL
     assert sorted(ctx.shown_ids()) == ["p2", "p4"]
-    assert ctx.counts[-1] == (4, 2)
-    assert ctx.panel._applied_filter_model.general.given == "ann"
+    assert ctx.panel.get_selected_person_id() == "p4"
+
+
+def test_dna_action_without_profile_shows_message_and_changes_nothing(ctx) -> None:
+    from slaktbusken import app as app_module
+
+    ctx.panel.apply_filter_model(_given_model())
+    before = ctx.panel._applied_filter_model
+    with patch.object(app_module.QMessageBox, "information") as info:
+        _dna_action(ctx, "p1")
+    assert info.call_args.args[2] == "Personen har inga DNA-profiler registrerade."
+    assert ctx.panel._applied_filter_model is before
+    assert sorted(ctx.shown_ids()) == ["p1", "p3"]
     assert ctx.panel._filter_button.text() == BUTTON_ACTIVE
 
 
-def test_person_id_filter_without_filter_model(ctx, spy) -> None:
-    ctx.panel.apply_dna_match_filter({"p1", "p4"}, select_person_id="p4")
-    assert sorted(ctx.shown_ids()) == ["p1", "p4"]
-    assert ctx.panel._toggle_button.text() == TOGGLE_ALL
-    assert ctx.panel._filter_button.text() == BUTTON_PLAIN
-    assert ctx.panel.get_selected_person_id() == "p4"
-    # the empty FilterModel is never evaluated for the person-id list
-    assert spy.call_count <= 1
-    # Visa alla clears it
+def test_actions_replace_previous_conditions(ctx) -> None:
+    from slaktbusken.app import Application
+
+    _add_dna(ctx.data)
+    _add_source(ctx.data)
+    ctx.panel.apply_filter_model(_given_model())
+    _dna_action(ctx, "p4")
+    model = ctx.panel._applied_filter_model
+    assert model.general.given == ""
+    assert model.total_count() == 1
+    Application._filter_persons_by_source(_app_fake(ctx), "s1")
+    model = ctx.panel._applied_filter_model
+    assert model.dna_clusters.dna_match_person_id is None
+    assert model.events_places.source_id == "s1"
+    assert model.total_count() == 1
+
+
+def test_source_action_applies_source_model(ctx) -> None:
+    from slaktbusken.app import Application
+    from slaktbusken.services.source_stats import compute_usage_stats
+
+    _add_source(ctx.data)
+    ctx.panel.refresh()
+    Application._filter_persons_by_source(_app_fake(ctx), "s1")
+    assert ctx.panel._applied_filter_model.events_places.source_id == "s1"
+    assert ctx.panel._filter_button.text() == BUTTON_ACTIVE
+    expected = set(compute_usage_stats("s1", ctx.data.events, ctx.data.residences).person_ids)
+    assert expected == {"p2"}
+    assert set(ctx.shown_ids()) == expected
+
+
+def test_actions_update_open_dialog(ctx) -> None:
+    _add_dna(ctx.data)
+    dialog = _open_dialog(ctx)
+    _dna_action(ctx, "p4")
+    assert dialog.applied_model().dna_clusters.dna_match_person_id == "p4"
+    assert dialog.applied_model() is not ctx.panel._applied_filter_model
+    dialog.reject()
+
+
+def test_show_all_then_show_filtered_keeps_action_model(ctx) -> None:
+    _add_dna(ctx.data)
+    _dna_action(ctx, "p4")
     ctx.panel._toggle_button.setChecked(False)
     assert len(ctx.shown_ids()) == 4
-
-
-def test_model_apply_replaces_person_id_filter(ctx) -> None:
-    ctx.panel.apply_person_id_filter({"p2"})
-    ctx.panel.apply_filter_model(_given_model())
-    assert sorted(ctx.shown_ids()) == ["p1", "p3"]
-
+    assert ctx.panel._filter_button.text() == BUTTON_ACTIVE
+    ctx.panel._toggle_button.setChecked(True)
+    assert sorted(ctx.shown_ids()) == ["p2", "p4"]
+    assert ctx.panel._applied_filter_model.dna_clusters.dna_match_person_id == "p4"
 
 # ---------------------------------------------------------------------------
 # End to end through the real dialog (Requirement 6)
@@ -540,9 +630,10 @@ def test_opening_or_creating_a_project_resets_applied_filter(ctx, how) -> None:
     dialog.reject()
 
 
-def test_opening_a_project_resets_person_id_filter(ctx) -> None:
-    ctx.panel.apply_person_id_filter({"p2"})
-    assert ctx.shown_ids() == ["p2"]
+def test_opening_a_project_resets_dna_action_filter(ctx) -> None:
+    _add_dna(ctx.data)
+    _dna_action(ctx, "p4")
+    assert sorted(ctx.shown_ids()) == ["p2", "p4"]
     app_module, fake = _fake_application(ctx)
 
     _open_via(app_module, fake, "recent")

@@ -1652,6 +1652,9 @@ class PersonListPanel(QWidget):
         """
         self._applied_filter_model = model
         self._update_filter_button_text()
+        if self._filter_dialog is not None:
+            self._filter_dialog.set_applied_model(model.clone())
+            self._feed_dialog_project_data()
         if not self._showing_filtered:
             # Toggling evaluates and rebuilds the list.
             self._toggle_button.setChecked(True)
@@ -1695,46 +1698,14 @@ class PersonListPanel(QWidget):
         active = self._applied_filter_model.total_count() > 0
         self._filter_button.setText("Filter... ✓" if active else "Filter...")
 
-    def apply_dna_match_filter(self, person_ids: set[str], select_person_id: str | None = None) -> None:
-        """Filter the person list to the DNA-match persons (see apply_person_id_filter)."""
-        self.apply_person_id_filter(person_ids, select_person_id)
-
-    def apply_person_id_filter(self, person_ids: set[str], select_person_id: str | None = None) -> None:
-        """Filter the person list to show only persons with given IDs.
-
-        Used for "Filtrera på DNA-träffar" and "Filtrera källans personer".
-        Switches to the filtered view; "Visa alla" clears it.
-
-        Args:
-            person_ids: Set of person IDs to include in the filtered view.
-            select_person_id: Optional person ID to select after filtering.
-        """
-        def _matching() -> list[PersonDisplayInfo]:
-            return [p for p in self._display_list if p.person_id in person_ids]
-
-        self._filtered_list = _matching()
-        # Guard against emitting person_selected during rebuild
-        self._refreshing = True
-        try:
-            # Automatically switch to filtered view
-            if not self._showing_filtered:
-                # Toggling recomputes the list from the criteria; restore ours.
-                self._toggle_button.setChecked(True)
-            self._filtered_list = _matching()
-            self._update_list_widget()
-            self._emit_person_count()
-        finally:
-            self._refreshing = False
-
-        # Select the specified person in the filtered list
-        if select_person_id:
-            for i in range(self._tree_widget.topLevelItemCount()):
-                item = self._tree_widget.topLevelItem(i)
-                if item and item.data(0, Qt.ItemDataRole.UserRole) == select_person_id:
-                    self._tree_widget.setCurrentItem(item)
-                    self._tree_widget.scrollToItem(item)
-                    break
-
+    def select_person_in_list(self, person_id: str) -> None:
+        """Make a person in the shown list the current item (emits person_selected)."""
+        for i in range(self._tree_widget.topLevelItemCount()):
+            item = self._tree_widget.topLevelItem(i)
+            if item and item.data(0, Qt.ItemDataRole.UserRole) == person_id:
+                self._tree_widget.setCurrentItem(item)
+                self._tree_widget.scrollToItem(item)
+                break
     def select_person_from_diagram(self, person_id: str) -> None:
         """Select and scroll to a person without emitting person_selected signal.
 
