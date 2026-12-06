@@ -130,6 +130,7 @@ This document was written after analysing the current code: `ui/dialogs/filter_d
 10. WHEN the Edited_State has no Active_Conditions, THE Sidebar SHALL show the heading "Active filters (0)" and no condition entries.
 11. THE Sidebar SHALL show a "Clear all filters" link.
 12. WHEN the user activates the "Clear all filters" link, THE Sidebar SHALL set every setting of the Edited_State to the Neutral_State and show the heading "Active filters (0)" with no condition entries.
+13. THE Sidebar SHALL wrap the text of each entry over several lines when it is wider than the Sidebar, so that the whole entry text and its remove button stay visible without horizontal scrolling at any Sidebar width the splitter allows; the remove button SHALL stay at the right edge, top-aligned with the entry, and the entry's tooltip SHALL keep the full text.
 
 ### Requirement 5: Active filters sidebar interaction
 

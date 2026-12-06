@@ -354,6 +354,16 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     - Add integration tests: both actions replace a previously applied filter, result equals the person plus DNA-matched persons and `compute_usage_stats(...).person_ids`, person without DNA profile changes nothing and shows the message, the dialog shows "DNA-träff med: <name (years)>" and "Källa: <title>" when open and when opened later, "Visa alla" then "Visa filtrerade" keeps the applied model, the filter is reset when a project is opened, created or closed
     - _Requirements: 18.17, 18.18, 18.19, 18.20, 20.5, 20.10, 20.13, 20.15, 26.6, 25.8, 25.12_
 
+- [x] 22. Sidebar entry wrapping
+
+  - [x] 22.1 Wrap long Sidebar entries so the remove button stays visible
+    - Implementation in `ui/dialogs/filter_dialog/sidebar.py`: replace the entry `QPushButton` with a word-wrapping clickable widget (for example a `QLabel` with `setWordWrap(True)` that emits a click signal) that keeps the object name and the test API (`entry_texts`, `entry_tooltips`, click to select the tab, and the `findChildren` lookups the tests use); update the tests that look up `QPushButton` entries accordingly
+    - Set `Qt.ScrollBarAlwaysOff` for the horizontal scroll bar of the scroll area and tie the entries widget width to the viewport width (`setWidgetResizable(True)` and a minimum width of 0 for the entries widget)
+    - Put each entry in a row with the label stretching and the remove button at the right edge, top-aligned (`Qt.AlignTop`); keep the full text as the tooltip
+    - Long words without spaces must not push the remove button out: allow wrapping anywhere when needed (for example insert zero-width spaces for display only, or use a label with `QTextOption.WrapAtWordBoundaryOrAnywhere`), while `entry_texts` still returns the real text
+    - Tests (GUI): at a narrow and at a wide Sidebar width the geometry of the remove button lies inside the scroll area viewport and the horizontal scroll bar is not visible; the label height grows (multiple lines) for a long source title and for a long text without spaces; clicking an entry still selects its tab and the remove button still resets the condition; update the existing sidebar and dialog tests
+    - _Requirements: 4.13, 4.3, 4.4, 5.1, 5.2_
+
 ## Notes
 
 - All tasks, including all tests, are required. Tasks 13.1 to 13.4 keep the existing test suite working after the API change and each is allowed by the design's "Existing tests that must change" table (OQ-3, OQ-4, Requirement 21.7).
@@ -389,7 +399,8 @@ Unit tests use `pytest`; property-based tests use Hypothesis (already a dev depe
     { "id": 15, "tasks": ["19.2"] },
     { "id": 16, "tasks": ["20.1"] },
     { "id": 17, "tasks": ["21.1"] },
-    { "id": 18, "tasks": ["21.2", "21.3"] }
+    { "id": 18, "tasks": ["21.2", "21.3"] },
+    { "id": 19, "tasks": ["22.1"] }
   ]
 }
 ```

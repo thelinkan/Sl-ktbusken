@@ -23,6 +23,7 @@ from slaktbusken.model.filtering.event_condition import EventCondition
 from slaktbusken.model.filtering.filter_model import TABS, FilterModel
 from slaktbusken.model.filtering.filter_state import FilterStatePair
 from slaktbusken.ui.dialogs.filter_dialog.filter_dialog import FilterDialog
+from slaktbusken.ui.dialogs.filter_dialog.sidebar import SidebarEntryLabel
 
 TAB_LABELS = [
     "Allmänt",
@@ -46,8 +47,8 @@ def _tab_titles(dlg: FilterDialog) -> list[str]:
     return [tw.tabText(i) for i in range(tw.count())]
 
 
-def _entries(dlg: FilterDialog) -> list[QPushButton]:
-    return dlg._sidebar.findChildren(QPushButton, "sidebarEntry")
+def _entries(dlg: FilterDialog) -> list[SidebarEntryLabel]:
+    return dlg._sidebar.findChildren(SidebarEntryLabel, "sidebarEntry")
 
 
 def _removes(dlg: FilterDialog) -> list[QToolButton]:

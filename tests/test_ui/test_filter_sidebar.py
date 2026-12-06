@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from hypothesis import given, settings
-from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea, QToolButton
+from PySide6.QtWidgets import QApplication, QScrollArea, QToolButton
 
 from slaktbusken.model.filtering.event_condition import (
     MAXIMUM_EVENT_CONDITIONS,
@@ -24,7 +24,7 @@ from slaktbusken.model.filtering.filter_model import (
     FilterModel,
 )
 from slaktbusken.ui import swedish_locale as sv
-from slaktbusken.ui.dialogs.filter_dialog.sidebar import Sidebar
+from slaktbusken.ui.dialogs.filter_dialog.sidebar import Sidebar, SidebarEntryLabel
 from tests.test_model.filter_strategies import filter_models
 
 
@@ -36,8 +36,8 @@ def qapp():
     return app
 
 
-def _entries(sb: Sidebar) -> list[QPushButton]:
-    return sb.findChildren(QPushButton, "sidebarEntry")
+def _entries(sb: Sidebar) -> list[SidebarEntryLabel]:
+    return sb.findChildren(SidebarEntryLabel, "sidebarEntry")
 
 
 def _removes(sb: Sidebar) -> list[QToolButton]:
@@ -256,3 +256,77 @@ class TestScrollAndModelSwap:
         assert model.general.given == "Erik"
         assert sb.entry_texts()[0] != ""
         assert TAB_GENERAL == other.active_conditions()[0].tab
+
+
+class TestWrapping:
+    TITLE = (
+        "ArkivDigital: Överståthållarämbetet, Skatteverket. Rotemännens arkiv. "
+        "Rote 6 Dla:371 Stockholms stad Huvudstaden"
+    )
+
+    def _sidebar(self, model, title, width):
+        model.events_places.source_id = "s1"
+        sb = Sidebar(model)
+        sb.set_source_resolver(lambda _sid: title)
+        sb.refresh()
+        sb.resize(width, 300)
+        sb.show()
+        QApplication.processEvents()
+        return sb
+
+    def _viewport_check(self, sb):
+        scroll = sb.findChild(QScrollArea)
+        viewport = scroll.viewport()
+        assert not scroll.horizontalScrollBar().isVisible()
+        for remove in _removes(sb):
+            top_left = remove.mapTo(viewport, remove.rect().topLeft())
+            bottom_right = remove.mapTo(viewport, remove.rect().bottomRight())
+            assert top_left.x() >= 0 and top_left.y() >= 0
+            assert bottom_right.x() < viewport.width()
+        return scroll
+
+    @pytest.mark.parametrize("width", [180, 600])
+    def test_remove_button_visible_and_no_horizontal_scroll(self, model, width):
+        sb = self._sidebar(model, self.TITLE, width)
+        self._viewport_check(sb)
+        sb.close()
+
+    def test_long_title_wraps_to_several_lines_when_narrow(self, model):
+        sb = self._sidebar(model, self.TITLE, 180)
+        label = _entries(sb)[0]
+        line = label.fontMetrics().lineSpacing()
+        assert label.height() > line * 1.5
+        sb.close()
+
+    def test_long_word_without_spaces_wraps(self, model):
+        sb = self._sidebar(model, "X" * 55, 180)
+        label = _entries(sb)[0]
+        assert label.height() > label.fontMetrics().lineSpacing() * 1.5
+        self._viewport_check(sb)
+        assert "\u200b" not in sb.entry_texts()[0]
+        assert "\u200b" not in sb.entry_tooltips()[0]
+        sb.close()
+
+    def test_click_selects_and_remove_resets(self, model):
+        sb = self._sidebar(model, self.TITLE, 180)
+        log = _capture(sb)
+        _entries(sb)[0].click()
+        assert log["selected"] == [(TAB_EVENTS_PLACES, model.active_conditions()[0].focus_hint)]
+        _removes(sb)[0].click()
+        assert model.events_places.source_id is None
+        assert log["removed"] == 1
+        sb.close()
+
+    def test_entry_is_keyboard_activatable(self, model):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        sb = self._sidebar(model, self.TITLE, 300)
+        log = _capture(sb)
+        label = _entries(sb)[0]
+        assert label.focusPolicy() == Qt.FocusPolicy.StrongFocus
+        QTest.keyClick(label, Qt.Key.Key_Return)
+        QTest.keyClick(label, Qt.Key.Key_Space)
+        QTest.mouseClick(label, Qt.MouseButton.LeftButton)
+        assert len(log["selected"]) == 3
+        sb.close()

@@ -19,6 +19,7 @@ from unittest.mock import patch
 import pytest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from slaktbusken.ui.dialogs.filter_dialog.sidebar import SidebarEntryLabel
 
 from slaktbusken.model.filtering.filter_evaluator import FilterEvaluator
 from slaktbusken.model.filtering.filter_model import TAB_GENERAL, FilterModel
@@ -691,7 +692,7 @@ def test_dialog_siblings_has_biological_filters_person_list(ctx) -> None:
     dialog = _open_dialog(ctx)
     combo = dialog._tabs["relationships"]._combos["siblings"]
     combo.setCurrentIndex(combo.findData("has_biological"))
-    entries = [b.text() for b in dialog._sidebar.findChildren(QPushButton, "sidebarEntry")]
+    entries = [b.text() for b in dialog._sidebar.findChildren(SidebarEntryLabel, "sidebarEntry")]
     assert any("Har biologiska" in e and "Syskon" in e for e in entries)
     dialog._ok_button.click()
 

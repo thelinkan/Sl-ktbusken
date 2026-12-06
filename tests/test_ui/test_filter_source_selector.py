@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QPushButton, QToolButton
+from slaktbusken.ui.dialogs.filter_dialog.sidebar import SidebarEntryLabel
 
 from slaktbusken.model.filtering.filter_model import (
     MAX_DESCRIPTION_LENGTH,
@@ -155,8 +156,8 @@ def dlg():
     d.close()
 
 
-def _entries(d: FilterDialog) -> list[QPushButton]:
-    return d._sidebar.findChildren(QPushButton, "sidebarEntry")
+def _entries(d: FilterDialog) -> list[SidebarEntryLabel]:
+    return d._sidebar.findChildren(SidebarEntryLabel, "sidebarEntry")
 
 
 def test_set_project_data_populates_sources(dlg):

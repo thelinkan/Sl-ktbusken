@@ -10,12 +10,14 @@ from collections.abc import Callable
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -56,6 +58,74 @@ NameResolver = Callable[[str], Optional[str]]
 SourceResolver = Callable[[str], Optional[str]]
 
 
+_ZERO_WIDTH_SPACE = "\u200b"
+# Words longer than this get a break opportunity after every character so a
+# long token (e.g. "Dla:371") can wrap instead of widening the sidebar.
+_LONG_WORD_LENGTH = 12
+
+
+def _with_break_opportunities(text: str) -> str:
+    """Insert zero-width spaces into long unbroken words (display only)."""
+    parts = text.split(" ")
+    return " ".join(
+        _ZERO_WIDTH_SPACE.join(part) if len(part) > _LONG_WORD_LENGTH else part
+        for part in parts
+    )
+
+
+class SidebarEntryLabel(QLabel):
+    """Word-wrapping, keyboard-focusable label that acts like a flat button."""
+
+    clicked = Signal()
+
+    def __init__(self, text: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._real_text = text
+        super().setText(_with_break_opportunities(text))
+        self.setWordWrap(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumWidth(0)
+        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.setAccessibleName(text)
+        self.setStyleSheet(
+            "QLabel#sidebarEntry { padding: 3px 4px; border-radius: 3px; }"
+            "QLabel#sidebarEntry:hover { background: palette(midlight); }"
+            "QLabel#sidebarEntry:focus { border: 1px solid palette(highlight); }"
+        )
+
+    def text(self) -> str:  # type: ignore[override]
+        """The real text, without the inserted zero-width spaces."""
+        return self._real_text
+
+    def setText(self, text: str) -> None:  # type: ignore[override]
+        self._real_text = text
+        super().setText(_with_break_opportunities(text))
+        self.setAccessibleName(text)
+
+    def click(self) -> None:
+        self.clicked.emit()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        inside = self.rect().contains(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and inside:
+            self.click()
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if event.key() in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Space,
+        ):
+            self.click()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class Sidebar(QWidget):
     """Lists the active conditions of a ``FilterModel``."""
 
@@ -94,6 +164,9 @@ class Sidebar(QWidget):
         self._entries_layout.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll = scroll
+        self._entries_widget.setMinimumWidth(0)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(self._entries_widget)
         layout.addWidget(scroll, 1)
@@ -146,9 +219,9 @@ class Sidebar(QWidget):
 
     # -- internals ----------------------------------------------------------
 
-    def _entry_buttons(self) -> list[QPushButton]:
+    def _entry_buttons(self) -> list[SidebarEntryLabel]:
         return self._entries_widget.findChildren(
-            QPushButton, "sidebarEntry", Qt.FindChildOption.FindChildrenRecursively
+            SidebarEntryLabel, "sidebarEntry", Qt.FindChildOption.FindChildrenRecursively
         )
 
     def _source_texts(self, condition: ActiveCondition) -> tuple[str, str]:
@@ -191,12 +264,9 @@ class Sidebar(QWidget):
         else:
             text = self._display_text(condition)
             tooltip = condition.tooltip or text
-        entry = QPushButton(text)
+        entry = SidebarEntryLabel(text)
         entry.setObjectName("sidebarEntry")
-        entry.setFlat(True)
         entry.setToolTip(tooltip)
-        entry.setStyleSheet("text-align: left;")
-        entry.setCursor(Qt.CursorShape.PointingHandCursor)
         key = condition.key
         entry.clicked.connect(lambda _checked=False, k=key: self._on_entry_clicked(k))
         row_layout.addWidget(entry, 1)
@@ -207,7 +277,7 @@ class Sidebar(QWidget):
         remove.setToolTip(FILTER_SIDEBAR_REMOVE_TOOLTIP)
         remove.setAccessibleName(FILTER_SIDEBAR_REMOVE_TOOLTIP)
         remove.clicked.connect(lambda _checked=False, k=key: self._on_remove_clicked(k))
-        row_layout.addWidget(remove)
+        row_layout.addWidget(remove, 0, Qt.AlignmentFlag.AlignTop)
         return row
 
     def _find_current(self, key: str) -> Optional[ActiveCondition]:

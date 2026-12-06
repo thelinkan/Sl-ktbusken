@@ -276,8 +276,8 @@ def test_set_applied_model_shows_state_in_all_tabs_and_sidebar(dlg):
     titles = [dlg._tab_widget.tabText(i) for i in range(dlg._tab_widget.count())]
     assert all("(" in t for t in titles), titles
     from PySide6.QtWidgets import QPushButton
-
-    entries = dlg._sidebar.findChildren(QPushButton, "sidebarEntry")
+    from slaktbusken.ui.dialogs.filter_dialog.sidebar import SidebarEntryLabel
+    entries = dlg._sidebar.findChildren(SidebarEntryLabel, "sidebarEntry")
     assert len(entries) == model.total_count()
     # The model passed in is not shared with the dialog.
     model.general.given = "Changed"
