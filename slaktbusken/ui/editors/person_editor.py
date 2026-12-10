@@ -1844,6 +1844,7 @@ class PersonEditor(EditorRegistryParticipant, QWidget):
             project_data=self._project_data,
             residence=fact,
             person_id=self._person.id if self._person else None,
+            project_folder=self._project_folder,
         )
         editor.setMaximumWidth(720)
         scroll.setWidget(editor)

@@ -19,6 +19,7 @@ from slaktbusken.ui.editors.registry_participation import EditorRegistryParticip
 import copy
 from dataclasses import replace
 import logging
+from pathlib import Path
 from typing import Optional, Sequence
 
 from PySide6.QtCore import Qt, Signal
@@ -55,6 +56,11 @@ from slaktbusken.model.residence import (
 )
 from slaktbusken.model.project import ProjectData
 from slaktbusken.model.source import Source, StructuredReference
+from slaktbusken.services.source_lookup import (
+    find_identical_source,
+    find_source_for_reference,
+)
+from slaktbusken.ui.editors.source_reference_offer import offer_missing_references
 from slaktbusken.services.residence_coverage import CoverageGap, coverage_gaps
 from slaktbusken.services.residence_edit_ops import (
     BulkLimitError,
@@ -92,8 +98,8 @@ logger = logging.getLogger(__name__)
 # Maximum allowed code points for role_in_household after trimming.
 _ROLE_MAX_LENGTH = 100
 
-# Minimum visible rows for the Observation table.
-_OBSERVATION_MIN_ROWS = 15
+# Visible rows of the Observation table: just enough for three sources.
+_OBSERVATION_MIN_ROWS = 3
 
 # Column indices for the Observation table.
 _COL_SOURCE_TITLE = 0
@@ -187,6 +193,7 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         person_id: Optional[str] = None,
         parent: QWidget | None = None,
         registry: EditorRegistry | None = None,
+        project_folder: Optional[Path] = None,
     ) -> None:
         """Initialise the residence editor.
 
@@ -196,11 +203,15 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
             person_id: The person whose events are shown in the selectors.
                        Falls back to residence.person_id if not given.
             parent: Optional parent widget.
+            registry: Optional editor registry.
+            project_folder: The project folder. The source editor opened from
+                here needs it to show and add media.
         """
         super().__init__(parent)
         self._join_registry(registry, "Boenderedigerare")
 
         self._project_data = project_data
+        self._project_folder = project_folder
         self._residence = residence
         self._person_id = person_id or (
             residence.person_id if residence else None
@@ -430,12 +441,17 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
             QAbstractItemView.SelectionMode.SingleSelection
         )
 
-        # Size for at least 15 untruncated rows (Requirement 16.12)
+        # Just high enough for three sources; more are reached by scrolling.
         row_height = self._observations_table.verticalHeader().defaultSectionSize()
         header_height = self._observations_table.horizontalHeader().height()
-        self._observations_table.setMinimumHeight(
-            row_height * _OBSERVATION_MIN_ROWS + header_height + 4
+        table_height = (
+            row_height * _OBSERVATION_MIN_ROWS
+            + header_height
+            + 2 * self._observations_table.frameWidth()
+            + self._observations_table.horizontalScrollBar().sizeHint().height()
         )
+        self._observations_table.setMinimumHeight(table_height)
+        self._observations_table.setMaximumHeight(table_height)
 
         # Stretch source title column, reasonable widths for others
         header = self._observations_table.horizontalHeader()
@@ -2158,6 +2174,7 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         editor = SourceEditor(
             project_data=self._project_data,
             source=source,
+            project_folder=self._project_folder,
             parent=dialog,
         )
         layout.addWidget(editor)
@@ -2189,29 +2206,19 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         if not ref_text:
             return
 
-        ref_lower = ref_text.lower()
-
-        # Try exact match on reference_text first
-        best_match: Optional[Source] = None
-        for source in self._project_data.sources:
-            if source.reference_text and source.reference_text.lower() == ref_lower:
-                best_match = source
-                break
-            if source.provider_ref and source.provider_ref.lower() == ref_lower:
-                best_match = source
-                break
-
-        # If no exact match, try substring matching
-        if best_match is None:
-            for source in self._project_data.sources:
-                if source.reference_text and ref_lower in source.reference_text.lower():
-                    best_match = source
-                    break
-                if source.title and ref_lower in source.title.lower():
-                    best_match = source
-                    break
+        # Match on identity (the normalised reference text, the Arkiv Digital
+        # AID and so on), not only on the pasted text, which the source editor
+        # rewrites when it saves the source.
+        identical = find_identical_source(self._project_data.sources, ref_text)
+        best_match = identical or find_source_for_reference(
+            self._project_data.sources, ref_text
+        )
 
         if best_match is not None:
+            if identical is not None:
+                # The source is the one searched for: offer to complete it with
+                # an Arkiv Digital / Riksarkivet ID it does not have yet.
+                offer_missing_references(self, identical, ref_text)
             # Select in combo
             idx = self._source_combo.findData(best_match.id)
             if idx >= 0:
@@ -2242,6 +2249,7 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         editor = SourceEditor(
             project_data=self._project_data,
             source=None,
+            project_folder=self._project_folder,
             parent=dialog,
         )
         layout.addWidget(editor)

@@ -64,6 +64,11 @@ from slaktbusken.model.person import Person
 from slaktbusken.model.project import ProjectData
 from slaktbusken.model.source import Source
 from slaktbusken.services.event_media_service import EventMediaService
+from slaktbusken.services.source_lookup import (
+    find_identical_source,
+    find_source_for_reference,
+)
+from slaktbusken.ui.editors.source_reference_offer import offer_missing_references
 from slaktbusken.services.source_aspects import (
     ASPECT_LABELS,
     get_aspects_for_event_type,
@@ -127,6 +132,9 @@ _CONTEXT_ORDER = (
     CitationContext.FROM_PLACE,
 )
 _CONTEXT_COLUMN = 3
+
+# Sources visible at once in the "Källhänvisningar" table without scrolling.
+_SOURCE_VISIBLE_ROWS = 3
 
 # Individual event types
 INDIVIDUAL_EVENT_TYPES: list[str] = [
@@ -418,6 +426,8 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         scroll_area.setWidget(inner_widget)
 
         outer_layout.addWidget(scroll_area)
+        self._scroll_area = scroll_area
+        self._outer_layout = outer_layout
 
         self._replace_participant_person_combo()
         self._setup_tables()
@@ -430,6 +440,8 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         self._setup_photo_section()
         self._setup_event_media_section()
         self._setup_research_section()
+        # After the sections above, which insert themselves before the status label.
+        self._move_save_bar_below_scroll_area()
         self._connect_signals()
 
         # Hide the old "Media" section from the .ui file (replaced by Foton + Annan media)
@@ -467,6 +479,27 @@ class EventEditor(EditorRegistryParticipant, QWidget):
     # Private: setup
     # ------------------------------------------------------------------
 
+    def _move_save_bar_below_scroll_area(self) -> None:
+        """Put the status message and the Spara/Avbryt buttons outside the scroll area.
+
+        The generated form places them last in the scrolling content, so they
+        were out of sight until the user scrolled to the bottom. They now sit in
+        a bar under the scroll area, always visible, like the buttons of the
+        Boende dialog.
+        """
+        ui = self._ui
+        content_layout = ui.main_layout
+        content_layout.removeWidget(ui.status_label)
+        content_layout.removeItem(ui.buttons_layout)
+        ui.buttons_layout.setParent(None)  # a layout can only have one parent
+
+        self._save_bar = QWidget(self)
+        bar_layout = QVBoxLayout(self._save_bar)
+        bar_layout.setContentsMargins(9, 4, 9, 9)
+        bar_layout.addWidget(ui.status_label)
+        bar_layout.addLayout(ui.buttons_layout)
+        self._outer_layout.addWidget(self._save_bar)
+
     def _setup_tables(self) -> None:
         """Configure table appearances and sizing."""
         # Participants table
@@ -490,7 +523,20 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         table = self._ui.sources_table
         table.horizontalHeader().setStretchLastSection(True)
         table.setEditTriggers(table.EditTrigger.NoEditTriggers)
-        table.setMinimumHeight(80)
+        # Tall enough to show _SOURCE_VISIBLE_ROWS sources at once. A row holds
+        # the "Gäller" combo box, so it must be at least as tall as that.
+        probe = QComboBox(table)
+        combo_height = probe.sizeHint().height()
+        probe.setParent(None)
+        probe.deleteLater()
+        row_height = max(table.verticalHeader().defaultSectionSize(), combo_height)
+        table.verticalHeader().setDefaultSectionSize(row_height)
+        table.setMinimumHeight(
+            row_height * _SOURCE_VISIBLE_ROWS
+            + table.horizontalHeader().height()
+            + 2 * table.frameWidth()
+            + table.horizontalScrollBar().sizeHint().height()
+        )
         # Set column widths: Källa gets more space, Kvalitet and Anteckning narrower
         header = table.horizontalHeader()
         header.resizeSection(0, 300)
@@ -1497,29 +1543,19 @@ class EventEditor(EditorRegistryParticipant, QWidget):
             self._update_status("Klistra in en referenstext att söka efter.")
             return
 
-        ref_lower = ref_text.lower()
-
-        # Try exact match on reference_text first, then substring match
-        best_match: Optional[Source] = None
-        for source in self._project_data.sources:
-            if source.reference_text and source.reference_text.lower() == ref_lower:
-                best_match = source
-                break
-            if source.provider_ref and source.provider_ref.lower() == ref_lower:
-                best_match = source
-                break
-
-        # If no exact match, try substring matching
-        if best_match is None:
-            for source in self._project_data.sources:
-                if source.reference_text and ref_lower in source.reference_text.lower():
-                    best_match = source
-                    break
-                if source.title and ref_lower in source.title.lower():
-                    best_match = source
-                    break
+        # Match on identity (the normalised reference text, the Arkiv Digital
+        # AID and so on), not only on the pasted text, which the source editor
+        # rewrites when it saves the source.
+        identical = find_identical_source(self._project_data.sources, ref_text)
+        best_match = identical or find_source_for_reference(
+            self._project_data.sources, ref_text
+        )
 
         if best_match is not None:
+            if identical is not None:
+                # The source is the one searched for: offer to complete it with
+                # an Arkiv Digital / Riksarkivet ID it does not have yet.
+                offer_missing_references(self, identical, ref_text)
             # Select in combo
             idx = self._ui.source_combo.findData(best_match.id)
             if idx >= 0:

@@ -76,3 +76,21 @@ def test_participants_table_fits_three_rows(project_data: ProjectData) -> None:
     assert table.minimumHeight() >= needed_for_three_rows
     # A maximum height, if set, must still allow three data rows.
     assert table.maximumHeight() >= needed_for_three_rows
+
+
+def test_sources_table_shows_three_sources_at_once(project_data: ProjectData) -> None:
+    """The "Källhänvisningar" table is high enough for three source rows."""
+    from PySide6.QtWidgets import QComboBox
+
+    editor = EventEditor(project_data, subject_person_id="p1")
+    table = editor._ui.sources_table
+
+    # A row holds the "Gäller" combo box, so rows are at least as tall as it.
+    row_height = table.verticalHeader().defaultSectionSize()
+    assert row_height >= QComboBox().sizeHint().height()
+
+    header_height = table.horizontalHeader().height()
+    frame = 2 * table.frameWidth()
+    assert table.minimumHeight() >= row_height * 3 + header_height + frame
+    # Not tall enough for a fourth row that would sit unused.
+    assert table.minimumHeight() < row_height * 4 + header_height + frame + 40

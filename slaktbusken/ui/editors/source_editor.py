@@ -58,7 +58,12 @@ from slaktbusken.services.safe_io import (
 )
 from slaktbusken.services.source_formatting import format_source_title
 from slaktbusken.services.source_links import generate_direct_link
-from slaktbusken.services.source_stats import compute_usage_stats
+from slaktbusken.services.source_lookup import filter_sources
+from slaktbusken.services.source_stats import (
+    UsageStats,
+    compute_usage_stats,
+    compute_usage_stats_by_source,
+)
 from slaktbusken.services.research_index import ResearchIndex
 from slaktbusken.ui.dialogs.usage_detail_dialog import UsageDetailDialog
 from slaktbusken.ui.research_gateway import connect_source_research
@@ -148,6 +153,11 @@ class SourceEditor(EditorRegistryParticipant, QWidget):
         self._pending_leverantor_id: str = ""
         self._pending_kalltyp_id: str = ""
         self._inhibit_reference_parse: bool = False
+        # Usage numbers and research counts for the source list. They are read
+        # from all events once when the list is built, and reused while the
+        # user types in the search box.
+        self._usage_index: Optional[dict[str, UsageStats]] = None
+        self._research_index: Optional[ResearchIndex] = None
 
         # Set up UI from generated form
         self._ui = Ui_SourceEditor()
@@ -286,12 +296,20 @@ class SourceEditor(EditorRegistryParticipant, QWidget):
     def _mark_form_clean(self) -> None:
         self._form_baseline = self._form_signature()
 
-    def _selected_source_stats(self):
-        """Usage stats of the currently edited saved source, or None."""
+    def _selected_source_stats(self, fresh: bool = False):
+        """Usage stats of the currently edited saved source, or None.
+
+        Args:
+            fresh: Count again from the events and residences. Otherwise the
+                numbers gathered when the source list was last built are used,
+                which is enough for enabling the filter button.
+        """
         if self._source is None:
             return None
         if not any(s.id == self._source.id for s in self._project_data.sources):
             return None
+        if not fresh and self._usage_index is not None:
+            return self._usage_index.get(self._source.id) or UsageStats(0, 0)
         return compute_usage_stats(
             self._source.id, self._project_data.events, self._project_data.residences
         )
@@ -307,7 +325,7 @@ class SourceEditor(EditorRegistryParticipant, QWidget):
 
     def _on_filter_persons_clicked(self) -> None:
         """Resolve unsaved changes, then ask the host to filter the person list."""
-        stats = self._selected_source_stats()
+        stats = self._selected_source_stats(fresh=True)
         if stats is None or stats.person_count < 1 or self._source is None:
             return
         source_id = self._source.id
@@ -490,8 +508,10 @@ class SourceEditor(EditorRegistryParticipant, QWidget):
     # Private: source list management
     # ------------------------------------------------------------------
 
-    def _refresh_source_list(self, filter_text: str = "") -> None:
-        """Rebuild the source list, optionally filtering by title or provider.
+    def _refresh_source_list(
+        self, filter_text: str = "", reuse_counts: bool = False
+    ) -> None:
+        """Rebuild the source list, optionally filtering it.
 
         Each list item displays inline usage statistics:
         "{title} ({provider}) [{person_count} pers, {event_count} händ]"
@@ -499,31 +519,52 @@ class SourceEditor(EditorRegistryParticipant, QWidget):
         Sources are sorted alphabetically by title.
 
         Args:
-            filter_text: Case-insensitive filter string for title or provider.
+            filter_text: Case-insensitive filter string. A source is kept when
+                it appears in the title, provider, reference text, provider
+                reference or archive references, or when the text is a full
+                reference (for example a pasted Arkiv Digital reference) that
+                identifies the source.
+            reuse_counts: Reuse the usage numbers and research counts from the
+                last build instead of reading all events again. Used while
+                typing in the search box, where they cannot have changed.
         """
-        self._ui.source_list.clear()
-        filter_lower = filter_text.lower()
-        if not isinstance(self._ui.source_list.itemDelegate(), ResearchMarkerDelegate):
-            self._ui.source_list.setItemDelegate(ResearchMarkerDelegate(self._ui.source_list))
-        research_index = ResearchIndex(self._project_data)
-
-        # Collect and sort sources alphabetically by title
-        sorted_sources = sorted(
-            self._project_data.sources,
-            key=lambda s: (s.title or s.id).lower(),
-        )
-
-        for source in sorted_sources:
-            if filter_lower:
-                title_match = filter_lower in source.title.lower()
-                provider_match = filter_lower in source.provider.lower()
-                if not title_match and not provider_match:
-                    continue
-
-            # Compute usage stats for this source
-            stats = compute_usage_stats(
-                source.id, self._project_data.events, self._project_data.residences
+        if not reuse_counts or self._usage_index is None or self._research_index is None:
+            self._usage_index = compute_usage_stats_by_source(
+                self._project_data.events, self._project_data.residences
             )
+            self._research_index = ResearchIndex(self._project_data)
+        usage_index = self._usage_index
+        research_index = self._research_index
+
+        source_list = self._ui.source_list
+        source_list.setUpdatesEnabled(False)
+        try:
+            source_list.clear()
+            if not isinstance(source_list.itemDelegate(), ResearchMarkerDelegate):
+                source_list.setItemDelegate(ResearchMarkerDelegate(source_list))
+
+            # Collect and sort sources alphabetically by title
+            sorted_sources = sorted(
+                self._project_data.sources,
+                key=lambda s: (s.title or s.id).lower(),
+            )
+            if filter_text.strip():
+                sorted_sources = filter_sources(sorted_sources, filter_text)
+
+            self._add_source_items(sorted_sources, usage_index, research_index)
+        finally:
+            source_list.setUpdatesEnabled(True)
+        self._update_filter_button()
+
+    def _add_source_items(
+        self,
+        sources: list[Source],
+        usage_index: dict[str, UsageStats],
+        research_index: ResearchIndex,
+    ) -> None:
+        """Add one list item per source, with its usage numbers and research marker."""
+        for source in sources:
+            stats = usage_index.get(source.id) or UsageStats(0, 0)
 
             display = source.title or source.id
             if source.provider:
@@ -543,7 +584,6 @@ class SourceEditor(EditorRegistryParticipant, QWidget):
                 item, research_index.counts_for_entity("source", source.id)
             )
             self._ui.source_list.addItem(item)
-        self._update_filter_button()
 
     def _on_search_changed(self, text: str) -> None:
         """Handle search input text changes.
@@ -551,7 +591,7 @@ class SourceEditor(EditorRegistryParticipant, QWidget):
         Args:
             text: The current search text.
         """
-        self._refresh_source_list(text)
+        self._refresh_source_list(text, reuse_counts=True)
 
     def _on_source_usage_detail(self, item: QListWidgetItem) -> None:
         """Handle double-click on source list item to show usage detail dialog.
