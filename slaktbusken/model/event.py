@@ -69,3 +69,5 @@ class Event:
     # event (an Individual_Fallback event built from several INDI records).
     # ``origin`` stays the first contributing record; empty for all other events.
     extra_origins: list[RecordOrigin] = field(default_factory=list)
+    # Free-text note about the event as a whole (not about one citation).
+    notes: str = ""

@@ -1859,8 +1859,8 @@ class PersonEditor(EditorRegistryParticipant, QWidget):
         layout.addWidget(button_box)
 
         def on_save():
-            # Validate role length
-            if not editor.validate_role():
+            # Validate role and note length
+            if not editor.validate_role() or not editor.validate_notes():
                 return
             # Build the updated fact from the editor fields
             updated = editor.build_fact_from_fields()

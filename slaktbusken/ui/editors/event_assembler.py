@@ -75,6 +75,8 @@ class EventFormState:
     citation_rows: list[CitationRow] = field(default_factory=list)
     participants: list[Participant] = field(default_factory=list)
     media_ids: list[str] = field(default_factory=list)
+    # The note about the whole event. ``None`` leaves the event's note as it is.
+    notes: Optional[str] = None
 
 
 class CitationChoice(Enum):
@@ -262,6 +264,8 @@ def assemble_event(
     event.type = form.type
     event.custom_type_name = form.custom_type_name
     event.cause_of_death = form.cause_of_death
+    if form.notes is not None:
+        event.notes = form.notes
     event.participants = copy.deepcopy(form.participants)
     event.media_ids = list(form.media_ids)
 

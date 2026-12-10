@@ -101,6 +101,13 @@ _ROLE_MAX_LENGTH = 100
 # Visible rows of the Observation table: just enough for three sources.
 _OBSERVATION_MIN_ROWS = 3
 
+# Width of the "Sidanteckning" column; longer notes are cut off in the cell.
+_PAGE_NOTE_COLUMN_WIDTH = 240
+
+# Longest allowed notes: the whole residence, and one page note.
+_NOTES_MAX_LENGTH = 5000
+_PAGE_NOTE_MAX_LENGTH = 1000
+
 # Column indices for the Observation table.
 _COL_SOURCE_TITLE = 0
 _COL_SPAN = 1
@@ -422,6 +429,20 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
 
         main_layout.addWidget(role_group)
 
+        # --- Note about the whole residence ---
+        notes_group = QGroupBox("Anteckning om boendet")
+        notes_layout = QVBoxLayout(notes_group)
+        self._notes_edit = QPlainTextEdit()
+        self._notes_edit.setPlaceholderText("Valfri anteckning om boendet i sin helhet")
+        line_height = self._notes_edit.fontMetrics().lineSpacing()
+        self._notes_edit.setMinimumHeight(line_height * 4 + 16)
+        notes_layout.addWidget(self._notes_edit)
+        self._notes_error_label = QLabel()
+        self._notes_error_label.setStyleSheet("color: red;")
+        self._notes_error_label.setVisible(False)
+        notes_layout.addWidget(self._notes_error_label)
+        main_layout.addWidget(notes_group)
+
         # --- Observations table (source references) ---
         obs_group = QGroupBox("Källhänvisningar")
         obs_layout = QVBoxLayout(obs_group)
@@ -461,8 +482,16 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         header.setSectionResizeMode(
             _COL_SPAN, QHeaderView.ResizeMode.ResizeToContents
         )
+        # A long note must not widen the table: the column has a fixed width,
+        # the text is cut off with "…" and shown in full by "Redigera anteckning"
+        # and in the cell's tooltip.
         header.setSectionResizeMode(
-            _COL_PAGE_NOTE, QHeaderView.ResizeMode.ResizeToContents
+            _COL_PAGE_NOTE, QHeaderView.ResizeMode.Interactive
+        )
+        header.resizeSection(_COL_PAGE_NOTE, _PAGE_NOTE_COLUMN_WIDTH)
+        self._observations_table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._observations_table.cellDoubleClicked.connect(
+            self._on_observation_cell_double_clicked
         )
 
         obs_layout.addWidget(self._observations_table)
@@ -565,10 +594,23 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         self._btn_remove_source.clicked.connect(self._on_remove_source)
         self._btn_open_source = QPushButton("Öppna källa")
         self._btn_open_source.clicked.connect(self._on_open_source)
+        self._btn_edit_page_note = QPushButton("Redigera anteckning")
+        self._btn_edit_page_note.setToolTip(
+            "Visa och redigera hela sidanteckningen för vald källhänvisning"
+        )
+        self._btn_edit_page_note.setEnabled(False)
+        self._btn_edit_page_note.clicked.connect(self._on_edit_page_note)
+        self._observations_table.itemSelectionChanged.connect(
+            lambda: self._btn_edit_page_note.setEnabled(
+                self._observations_table.currentRow() >= 0
+                and bool(self._observations_table.selectedItems())
+            )
+        )
 
         source_buttons_row.addWidget(self._btn_add_source)
         source_buttons_row.addWidget(self._btn_remove_source)
         source_buttons_row.addWidget(self._btn_open_source)
+        source_buttons_row.addWidget(self._btn_edit_page_note)
         source_buttons_row.addStretch()
         obs_layout.addLayout(source_buttons_row)
 
@@ -1165,6 +1207,9 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
             # Role
             self._role_edit.setText(self._residence.role_in_household)
 
+            # Note about the whole residence
+            self._notes_edit.setPlainText(self._residence.notes)
+
             # Observations
             self.set_observations(self._residence.observations)
         finally:
@@ -1206,8 +1251,9 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         span_item.setFlags(span_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self._observations_table.setItem(row, _COL_SPAN, span_item)
 
-        # Page note
-        note_item = QTableWidgetItem(obs.page_note)
+        # Page note: one line in the cell, the whole note as the tooltip
+        note_item = QTableWidgetItem(" ".join(obs.page_note.split()))
+        note_item.setToolTip(obs.page_note)
         note_item.setFlags(note_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self._observations_table.setItem(row, _COL_PAGE_NOTE, note_item)
 
@@ -1478,6 +1524,7 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
                 end=end,
                 role_in_household=self.get_role_in_household(),
                 observations=list(self._residence.observations),
+                notes=self.get_notes(),
                 origins=copy.deepcopy(self._residence.origins),
             )
         return ResidenceFact(
@@ -1488,7 +1535,7 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
             end=end,
             role_in_household=self.get_role_in_household(),
             observations=[],
-            notes="",
+            notes=self.get_notes(),
         )
 
     def save_with_warnings(self) -> bool:
@@ -1500,6 +1547,8 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         Returns True if the fact was saved (possibly with warnings), False if
         saving was blocked (e.g. hard validation errors from the caller).
         """
+        if not self.validate_notes():
+            return False
         fact = self.build_fact_from_fields()
         findings = residence_findings(fact, self._project_data)
 
@@ -2125,6 +2174,80 @@ class ResidenceEditor(EditorRegistryParticipant, QWidget):
         self._commit_fact(updated)
         self._residence = updated
         self._load_residence()
+
+    def _on_observation_cell_double_clicked(self, row: int, column: int) -> None:
+        """Open the page note editor when the note cell of a row is double-clicked."""
+        if column == _COL_PAGE_NOTE:
+            self._edit_page_note(row)
+
+    def _on_edit_page_note(self) -> None:
+        """Handle 'Redigera anteckning': edit the page note of the selected row."""
+        row = self._observations_table.currentRow()
+        if row < 0:
+            QMessageBox.information(
+                self, "Redigera anteckning", "Välj en källhänvisning i tabellen."
+            )
+            return
+        self._edit_page_note(row)
+
+    def _edit_page_note(self, row: int) -> None:
+        """Show the whole page note of the observation in ``row`` and store the edit.
+
+        The table lists the observations sorted by period, so the row is mapped
+        to the observation the same way. Only the table is refreshed afterwards,
+        so the other fields keep what has been typed in them.
+        """
+        from slaktbusken.ui.dialogs.note_edit_dialog import NoteEditDialog
+
+        if self._residence is None:
+            return
+        sorted_obs = sorted(
+            self._residence.observations,
+            key=lambda o: (o.observed_from, o.observed_to),
+        )
+        if not 0 <= row < len(sorted_obs):
+            return
+        obs = sorted_obs[row]
+
+        title_item = self._observations_table.item(row, _COL_SOURCE_TITLE)
+        dialog = NoteEditDialog(
+            "Sidanteckning",
+            obs.page_note,
+            heading=title_item.text() if title_item is not None else "",
+            parent=self,
+            max_length=_PAGE_NOTE_MAX_LENGTH,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        new_observations = [
+            replace(o, page_note=dialog.text) if o is obs else o
+            for o in self._residence.observations
+        ]
+        updated = replace(self._residence, observations=new_observations)
+        self._commit_fact(updated)
+        self._residence = updated
+        self.set_observations(updated.observations)
+        self._observations_table.selectRow(row)
+
+    def get_notes(self) -> str:
+        """The note about the whole residence, without leading and trailing blank space."""
+        return self._notes_edit.toPlainText().strip()
+
+    def validate_notes(self) -> bool:
+        """Check that the residence note is within the limit (5000 characters).
+
+        Returns True if valid. The text is always kept as typed; an error is
+        shown below the field when it is too long.
+        """
+        if len(self.get_notes()) > _NOTES_MAX_LENGTH:
+            self._notes_error_label.setText(
+                f"Anteckningen får vara högst {_NOTES_MAX_LENGTH} tecken."
+            )
+            self._notes_error_label.setVisible(True)
+            return False
+        self._notes_error_label.setVisible(False)
+        return True
 
     def _on_open_source(self) -> None:
         """Handle 'Öppna källa' button click.
