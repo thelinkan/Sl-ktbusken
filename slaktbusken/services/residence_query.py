@@ -32,7 +32,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from slaktbusken.model.date_span import OpenSpan, overlaps, year_span
+from slaktbusken.model.date_span import OpenSpan, expand_iso, overlaps, year_span
 from slaktbusken.model.person import Person
 from slaktbusken.model.place import Place
 from slaktbusken.model.project import ProjectData
@@ -121,6 +121,57 @@ def residence_timeline(data: ProjectData, person_id: str) -> list[ResidenceFact]
         )
 
     facts.sort(key=_timeline_key)
+    return facts
+
+
+def residence_chronological(data: ProjectData, person_id: str) -> list[ResidenceFact]:
+    """The Residence_Facts of *person_id*, earliest to latest in time.
+
+    A residence is placed at the first date known for it: ``start.earliest``,
+    else ``start.latest`` ("senast 1871" sits at 1871), else ``end.earliest``,
+    else ``end.latest``. Residences without any usable date come last. Residences
+    placed at the same date are ordered by their end date (an unknown end last),
+    then by place display name in Swedish alphabetical order, then by ``id``, so
+    repeated runs over unchanged data return an identical order.
+
+    This differs from :func:`residence_timeline`, which compares an absent bound
+    as earlier than any date and therefore puts a residence that only has
+    ``start.latest`` before one that starts years earlier.
+
+    *data* and every entity it holds are left unchanged.
+    """
+    places_by_id = {place.id: place for place in data.places}
+    facts = [fact for fact in data.residences if fact.person_id == person_id]
+
+    def _first_day(value: Optional[str]):
+        span = expand_iso(value) if value and value.strip() else None
+        return None if span is None else span.first
+
+    def _chronological_key(fact: ResidenceFact) -> tuple:
+        anchor = None
+        for value in (
+            fact.start.earliest,
+            fact.start.latest,
+            fact.end.earliest,
+            fact.end.latest,
+        ):
+            anchor = _first_day(value)
+            if anchor is not None:
+                break
+        end_day = _first_day(fact.end.earliest)
+        if end_day is None:
+            end_day = _first_day(fact.end.latest)
+        place_name = _place_display(places_by_id.get(fact.place_id), fact.place_id)
+        return (
+            anchor is None,
+            anchor if anchor is not None else 0,
+            end_day is None,
+            end_day if end_day is not None else 0,
+            swedish_sort_key(place_name),
+            fact.id,
+        )
+
+    facts.sort(key=_chronological_key)
     return facts
 
 

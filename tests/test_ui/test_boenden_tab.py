@@ -215,3 +215,39 @@ class TestBoendenTabWidget:
         # First residence has role "husbonde"
         text = tab.residence_list.item(0).text()
         assert "husbonde" in text
+
+
+class TestChronologicalOrder:
+    """The list shows the earliest residence first."""
+
+    def test_list_is_sorted_from_earliest_to_latest(self, qapp, person: Person) -> None:
+        places = [
+            Place(id=pid, type="socken", name=name)
+            for pid, name in [("torp", "Torp"), ("hassela", "Hassela"),
+                              ("ljusdal", "Ljusdal"), ("forsa", "Forsa")]
+        ]
+        facts = [
+            # Only "senast 1871" is known as start: it still belongs after 1847.
+            ResidenceFact(id="r1", person_id="p1", place_id="torp",
+                          start=Endpoint(latest="1871"),
+                          end=Endpoint(earliest="1873-12-01", latest="1873-12-01")),
+            ResidenceFact(id="r2", person_id="p1", place_id="hassela",
+                          start=Endpoint(earliest="1847-03-30", latest="1847-03-30"),
+                          end=Endpoint(earliest="1849-11-09", latest="1849-11-09")),
+            ResidenceFact(id="r3", person_id="p1", place_id="ljusdal",
+                          start=Endpoint(earliest="1873-12-13", latest="1873-12-13"),
+                          end=Endpoint(earliest="1877-11-10", latest="1877-11-10")),
+            ResidenceFact(id="r4", person_id="p1", place_id="forsa",
+                          start=Endpoint(earliest="1877-11-10", latest="1877-11-10"),
+                          end=Endpoint(earliest="1890")),
+        ]
+        project = ProjectData(
+            project=ProjectMetadata(title="T"),
+            persons=[person], places=places, residences=facts,
+        )
+        tab = BoendenTab(project, person)
+        listing = tab.residence_list
+        order = [listing.item(i).data(Qt.ItemDataRole.UserRole) for i in range(listing.count())]
+        assert order == ["r2", "r1", "r3", "r4"]
+        assert listing.item(0).text().startswith("Hassela")
+        assert listing.item(1).text().startswith("Torp")

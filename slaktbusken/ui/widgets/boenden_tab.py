@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from slaktbusken.model.person import Person
 from slaktbusken.model.project import ProjectData
 from slaktbusken.model.residence import Endpoint, ResidenceFact
-from slaktbusken.services.residence_query import residence_timeline
+from slaktbusken.services.residence_query import residence_chronological
 from slaktbusken.services.source_stats import residence_cited_sources
 from slaktbusken.ui.swedish_locale import format_residence_line
 from slaktbusken.ui.widgets.list_icon_delegate import (
@@ -77,9 +77,9 @@ class BoendenTab(QWidget):
     # ------------------------------------------------------------------
 
     def refresh(self) -> None:
-        """Rebuild the residence list from current project data."""
+        """Rebuild the residence list, earliest residence first."""
         self._list.clear()
-        facts = residence_timeline(self._project_data, self._person.id)
+        facts = residence_chronological(self._project_data, self._person.id)
 
         if not facts:
             self._stack.setCurrentWidget(self._empty_label)
