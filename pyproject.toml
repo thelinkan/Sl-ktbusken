@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,13 +8,16 @@ dynamic = ["version"]
 description = "A desktop genealogy application for Swedish genealogical research"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 
 dependencies = [
     # Tested with 6.11.1. QtWebEngine and QtWebChannel come with PySide6_Addons
     # in this range; the separate PySide6-WebEngine package exists only for
     # 6.12 and later, so it is not listed.
     "PySide6>=6.11,<6.12",
+    # Measures images when reports are laid out (reports/paginator.py).
+    "Pillow>=10.0",
 ]
 
 [project.optional-dependencies]
