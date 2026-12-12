@@ -8,7 +8,7 @@ Målgruppen för programmet är jag själv, så funktionerna byggs upp för att 
 
 # Ladda ner och kom igång
 
-- **Färdigt program:** ladda ner den senaste versionen under *Releases* här på GitHub. Packa upp mappen och starta `Slaktbusken.exe`. Ingen installation behövs.
+- **Färdigt program:** ladda ner den senaste versionen under *Releases* här på GitHub. Starta `Slaktbusken.exe`. Ingen installation behövs. Programmet packar upp sig självt till en tillfällig mapp vid varje start, så det tar några sekunder innan fönstret visas.
 - **Från källkoden:** kräver Python 3.11 eller senare.
 
 ```
