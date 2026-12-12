@@ -4,15 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slaktbusken"
-version = "0.3.2"
+dynamic = ["version"]
 description = "A desktop genealogy application for Swedish genealogical research"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
 
 dependencies = [
-    "PySide6>=6.6.0",
-    "PySide6-WebEngine>=6.6.0",
+    # Tested with 6.11.1. QtWebEngine and QtWebChannel come with PySide6_Addons
+    # in this range; the separate PySide6-WebEngine package exists only for
+    # 6.12 and later, so it is not listed.
+    "PySide6>=6.11,<6.12",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +27,9 @@ dev = [
 
 [project.scripts]
 slaktbusken = "slaktbusken.__main__:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "slaktbusken.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["slaktbusken*"]

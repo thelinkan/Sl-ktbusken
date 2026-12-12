@@ -1,4 +1,4 @@
-"""Application shell — thin wiring layer between services and UI.
+﻿"""Application shell — thin wiring layer between services and UI.
 
 Instantiates all services, creates the main window, and forwards
 UI events (menu actions) to the appropriate service methods.
@@ -73,6 +73,35 @@ def apply_connection_override(
         return False
     overrides[person_id] = value
     return True
+
+
+MSG_ADD_RELATIVE_FAMILY_MISSING = "Familjen {family_id} finns inte längre."
+MSG_ADD_RELATIVE_NO_TARGET = "Ingen person är vald att knyta den nya personen till."
+MSG_IMPORT_NO_PROJECT = "Öppna eller skapa ett projekt innan du importerar."
+
+
+def find_add_relative_problem(
+    families, role: str, family_id: str, active_id: str
+) -> str | None:
+    """Return why a new relative cannot be linked, or ``None`` when it can.
+
+    Pure check run before the person editor opens, so that a new person is
+    never saved without a link to anyone.
+
+    Args:
+        families: The project's families (objects with an ``id``).
+        role: ``father``, ``mother``, ``child`` or ``partner``.
+        family_id: The family to join, or an empty string.
+        active_id: The person the relative is added to, or an empty string.
+
+    Returns:
+        A Swedish message, or ``None`` if linking is possible.
+    """
+    if family_id and not any(f.id == family_id for f in families):
+        return MSG_ADD_RELATIVE_FAMILY_MISSING.format(family_id=family_id)
+    if not family_id and not active_id and role in ("child", "partner"):
+        return MSG_ADD_RELATIVE_NO_TARGET
+    return None
 
 
 MSG_SESSION_ACTION_REFUSED = (
@@ -1085,6 +1114,20 @@ class Application:
             names=[Name(type="birth", given="", surname="")],
         )
 
+        # Capture active person ID BEFORE the modal dialog runs.
+        # Use explicit target_person_id if provided (from context menu),
+        # otherwise fall back to the diagram's active person (from placeholder click).
+        active_id = target_person_id if target_person_id else self.main_window.diagram_panel.active_person_id
+
+        # Refuse before the editor opens when the new person could not be
+        # linked to anyone; otherwise it would be saved as an orphan.
+        problem = find_add_relative_problem(data.families, role, family_id, active_id)
+        if problem is not None:
+            QMessageBox.warning(
+                self.main_window, "Kan inte lägga till person", problem
+            )
+            return
+
         # Open editor for the new person
         dialog = _SessionDialog(self.main_window, session)
         dialog.setWindowTitle("Lägg till person")
@@ -1106,11 +1149,6 @@ class Application:
         layout.addWidget(editor)
         editor.save_requested.connect(dialog.accept)
         editor.cancel_requested.connect(dialog.reject)
-
-        # Capture active person ID BEFORE the modal dialog runs.
-        # Use explicit target_person_id if provided (from context menu),
-        # otherwise fall back to the diagram's active person (from placeholder click).
-        active_id = target_person_id if target_person_id else self.main_window.diagram_panel.active_person_id
 
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return  # reject() rolled the session back
@@ -1354,6 +1392,13 @@ class Application:
             return
         if _refuse_during_edit_session(self.project_service, self.main_window, "importerar"):
             return
+        if self.project_service.project_path is None:
+            QMessageBox.information(
+                self.main_window,
+                "Importera GEDCOM",
+                MSG_IMPORT_NO_PROJECT,
+            )
+            return
         path, _ = QFileDialog.getOpenFileName(
             self.main_window,
             "Importera GEDCOM",
@@ -1366,14 +1411,19 @@ class Application:
         self.main_window.show_progress("Importerar GEDCOM...")
         QApplication.processEvents()
         try:
-            project_data = self.project_service.data
             project_path = self.project_service.project_path
             if project_path is None:
                 return
 
             result = self.import_service.run(
-                project_data, Path(path), project_path.parent, self.project_service
+                self.project_service.data,
+                Path(path),
+                project_path.parent,
+                self.project_service,
             )
+            # The import works on a copy that the service adopts, so the data
+            # object may have been replaced: read it again.
+            project_data = self.project_service.data
             summary = self.import_service.format_result(result)
             self._update_status()
             self._update_diagram_panel()
