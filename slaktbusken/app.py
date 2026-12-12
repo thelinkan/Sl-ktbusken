@@ -1,4 +1,4 @@
-"""Application shell — thin wiring layer between services and UI.
+﻿"""Application shell — thin wiring layer between services and UI.
 
 Instantiates all services, creates the main window, and forwards
 UI events (menu actions) to the appropriate service methods.
@@ -73,6 +73,35 @@ def apply_connection_override(
         return False
     overrides[person_id] = value
     return True
+
+
+MSG_ADD_RELATIVE_FAMILY_MISSING = "Familjen {family_id} finns inte längre."
+MSG_ADD_RELATIVE_NO_TARGET = "Ingen person är vald att knyta den nya personen till."
+MSG_IMPORT_NO_PROJECT = "Öppna eller skapa ett projekt innan du importerar."
+
+
+def find_add_relative_problem(
+    families, role: str, family_id: str, active_id: str
+) -> str | None:
+    """Return why a new relative cannot be linked, or ``None`` when it can.
+
+    Pure check run before the person editor opens, so that a new person is
+    never saved without a link to anyone.
+
+    Args:
+        families: The project's families (objects with an ``id``).
+        role: ``father``, ``mother``, ``child`` or ``partner``.
+        family_id: The family to join, or an empty string.
+        active_id: The person the relative is added to, or an empty string.
+
+    Returns:
+        A Swedish message, or ``None`` if linking is possible.
+    """
+    if family_id and not any(f.id == family_id for f in families):
+        return MSG_ADD_RELATIVE_FAMILY_MISSING.format(family_id=family_id)
+    if not family_id and not active_id and role in ("child", "partner"):
+        return MSG_ADD_RELATIVE_NO_TARGET
+    return None
 
 
 MSG_SESSION_ACTION_REFUSED = (
@@ -334,6 +363,12 @@ class Application:
 
         # Apply saved theme
         self._apply_theme(self.app_settings_service._settings.theme)
+
+        # Apply saved magnifying glass settings
+        startup_settings = self.app_settings_service._settings
+        self.main_window.diagram_panel.set_magnifier_settings(
+            startup_settings.magnifier_zoom, startup_settings.magnifier_size
+        )
 
         # Remember window sizes and positions (all windows, app-wide).
         self._install_window_geometry_keeper()
@@ -903,23 +938,12 @@ class Application:
             )
             return
 
-        # Find all matches involving this person's profiles
-        other_profile_ids: set[str] = set()
-        for match in data.dna_matches:
-            if match.profile1_id in person_profile_ids:
-                other_profile_ids.add(match.profile2_id)
-            elif match.profile2_id in person_profile_ids:
-                other_profile_ids.add(match.profile1_id)
+        from slaktbusken.model.filtering.filter_model import FilterModel
 
-        # Resolve profile IDs to person IDs
-        matched_person_ids: set[str] = {person_id}  # Include the person themselves
-        for profile in data.dna_profiles:
-            if profile.id in other_profile_ids:
-                matched_person_ids.add(profile.person_id)
-
-        # Apply filter to person list panel
-        panel = self.main_window.person_list_panel
-        panel.apply_dna_match_filter(matched_person_ids, select_person_id=person_id)
+        model = FilterModel()
+        model.dna_clusters.dna_match_person_id = person_id
+        panel.apply_filter_model(model)
+        panel.select_person_in_list(person_id)
 
     def show_person_map(self, person_id: str) -> None:
         """Open map dialog showing places for a person's events."""
@@ -1090,6 +1114,20 @@ class Application:
             names=[Name(type="birth", given="", surname="")],
         )
 
+        # Capture active person ID BEFORE the modal dialog runs.
+        # Use explicit target_person_id if provided (from context menu),
+        # otherwise fall back to the diagram's active person (from placeholder click).
+        active_id = target_person_id if target_person_id else self.main_window.diagram_panel.active_person_id
+
+        # Refuse before the editor opens when the new person could not be
+        # linked to anyone; otherwise it would be saved as an orphan.
+        problem = find_add_relative_problem(data.families, role, family_id, active_id)
+        if problem is not None:
+            QMessageBox.warning(
+                self.main_window, "Kan inte lägga till person", problem
+            )
+            return
+
         # Open editor for the new person
         dialog = _SessionDialog(self.main_window, session)
         dialog.setWindowTitle("Lägg till person")
@@ -1111,11 +1149,6 @@ class Application:
         layout.addWidget(editor)
         editor.save_requested.connect(dialog.accept)
         editor.cancel_requested.connect(dialog.reject)
-
-        # Capture active person ID BEFORE the modal dialog runs.
-        # Use explicit target_person_id if provided (from context menu),
-        # otherwise fall back to the diagram's active person (from placeholder click).
-        active_id = target_person_id if target_person_id else self.main_window.diagram_panel.active_person_id
 
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return  # reject() rolled the session back
@@ -1269,6 +1302,7 @@ class Application:
                 self._refresh_recent_projects_menu()
 
             self._update_status()
+            self._reset_person_list_filter()
             self._update_diagram_panel()
             self.main_window.statusBar().showMessage(
                 f"Projekt '{dialog.project_name}' skapat", 5000
@@ -1304,6 +1338,7 @@ class Application:
             self._refresh_recent_projects_menu()
 
             self._update_status()
+            self._reset_person_list_filter()
             self._update_diagram_panel()
             self.main_window.statusBar().showMessage("Projekt öppnat", 5000)
             self._show_recovery_message()
@@ -1357,6 +1392,13 @@ class Application:
             return
         if _refuse_during_edit_session(self.project_service, self.main_window, "importerar"):
             return
+        if self.project_service.project_path is None:
+            QMessageBox.information(
+                self.main_window,
+                "Importera GEDCOM",
+                MSG_IMPORT_NO_PROJECT,
+            )
+            return
         path, _ = QFileDialog.getOpenFileName(
             self.main_window,
             "Importera GEDCOM",
@@ -1369,14 +1411,19 @@ class Application:
         self.main_window.show_progress("Importerar GEDCOM...")
         QApplication.processEvents()
         try:
-            project_data = self.project_service.data
             project_path = self.project_service.project_path
             if project_path is None:
                 return
 
             result = self.import_service.run(
-                project_data, Path(path), project_path.parent, self.project_service
+                self.project_service.data,
+                Path(path),
+                project_path.parent,
+                self.project_service,
             )
+            # The import works on a copy that the service adopts, so the data
+            # object may have been replaced: read it again.
+            project_data = self.project_service.data
             summary = self.import_service.format_result(result)
             self._update_status()
             self._update_diagram_panel()
@@ -1560,6 +1607,7 @@ class Application:
         self.project_service.close_project()
         self._update_status()
         self._update_diagram_panel()
+        self._reset_person_list_filter()
         self.main_window.statusBar().showMessage("Projekt stängt", 5000)
 
     def show_main_person(self) -> None:
@@ -1662,6 +1710,8 @@ class Application:
         # Save all settings to app-level
         app_settings.startup_mode = dialog.startup_mode
         app_settings.theme = dialog.theme
+        app_settings.magnifier_zoom = dialog.magnifier_zoom
+        app_settings.magnifier_size = dialog.magnifier_size
         app_settings.person_box_config = dialog.person_box_config
         app_settings.diagram_settings = dialog.diagram_settings
         app_settings.person_list_config = dialog.person_list_config
@@ -1676,6 +1726,9 @@ class Application:
         panel = self.main_window.diagram_panel
         panel.set_person_box_config(app_settings.person_box_config)
         panel.set_diagram_settings(app_settings.diagram_settings)
+        panel.set_magnifier_settings(
+            app_settings.magnifier_zoom, app_settings.magnifier_size
+        )
 
         # Apply person list config
         self.main_window.person_list_panel.apply_person_list_config(
@@ -1736,11 +1789,13 @@ class Application:
 
     def _filter_persons_by_source(self, source_id: str) -> None:
         """Show only the persons connected to a source in the Personlista."""
-        from slaktbusken.services.source_stats import compute_usage_stats
+        from slaktbusken.model.filtering.filter_model import FilterModel
 
-        data = self.project_service.data
-        stats = compute_usage_stats(source_id, data.events, data.residences)
-        self.main_window.person_list_panel.apply_person_id_filter(set(stats.person_ids))
+        if self.project_service.data is None:
+            return
+        model = FilterModel()
+        model.events_places.source_id = source_id
+        self.main_window.person_list_panel.apply_filter_model(model)
 
     def show_place_editor(self) -> None:
         """Open the place editor dialog.
@@ -2529,6 +2584,7 @@ class Application:
             self._refresh_recent_projects_menu()
 
             self._update_status()
+            self._reset_person_list_filter()
             self._update_diagram_panel()
             self.main_window.statusBar().showMessage("Projekt öppnat", 5000)
             self._show_recovery_message()
@@ -2725,6 +2781,7 @@ class Application:
                 self.app_settings_service.add_recent_project(target_path)
                 self._refresh_recent_projects_menu()
                 self._update_status()
+                self._reset_person_list_filter()
                 self._update_diagram_panel()
                 if startup_mode == "default_project":
                     self.main_window.statusBar().showMessage(
@@ -2754,6 +2811,13 @@ class Application:
             )
             if startup_mode == "default_project":
                 self.app_settings_service.set_default_project(None)
+
+    def _reset_person_list_filter(self) -> None:
+        """Reset the applied person list filter (project opened, created, loaded or closed).
+
+        Not called on ordinary refreshes, which keep the Applied_State.
+        """
+        self.main_window.person_list_panel.reset_filter_model()
 
     def _update_status(self) -> None:
         """Update the main window status bar with current project state."""

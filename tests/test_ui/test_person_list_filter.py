@@ -4,30 +4,44 @@ Tests the pure filtering functions without any Qt/GUI dependency.
 
 Property 7: Filter Matches on Clean Name
 Property 8: Sort Uses Clean Name
-Property 10: Person List Filtering
-Property 11: Place Hierarchy Event Filtering
+Property 10: Person List Filtering (evaluated through FilterModel/FilterEvaluator)
+Property 11: Place Hierarchy Event Filtering (id-based Place_Filter)
+
+Migration note (extend-filter task 13.1): the old ``FilterCriteria`` event
+type checkboxes, the three year ranges and the parish-name filter are replaced
+by Event_Conditions and the id-based Place_Filter. Where the old and new
+semantics differ the tests below express the new behavior:
+
+* OQ-3: an Event_Condition holds when ANY event of the person satisfies it
+  (not only the first one), and several conditions are combined with AND
+  (the old event type checkboxes were combined with OR).
+* OQ-4: the Place_Filter selects a place by id and matches events at that
+  place and at all its descendants, whatever their place types (the old
+  filter compared parish names and special-cased church/cemetery).
 """
 
 from __future__ import annotations
 
-from hypothesis import given, settings, assume
+from dataclasses import dataclass, field
+from typing import Optional
+
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.strategies import DrawFn
 
 from slaktbusken.model.event import DateValue, Event, Participant, PlaceRef
+from slaktbusken.model.filtering.event_condition import EventCondition
+from slaktbusken.model.filtering.filter_evaluator import FilterEvaluator
+from slaktbusken.model.filtering.filter_model import FilterModel
 from slaktbusken.model.name_parser import parse_given_name
 from slaktbusken.model.person import Name, Person
 from slaktbusken.model.place import Place
+from slaktbusken.model.project import ProjectData
 from slaktbusken.ui.person_list_panel import (
-    FilterCriteria,
     PersonDisplayInfo,
     build_person_display_list,
-    filter_persons,
-    get_parish_place_ids,
     get_person_birth_death_years,
-    get_person_parish_names,
     get_person_cluster_names,
-    _year_in_range,
 )
 
 
@@ -48,6 +62,11 @@ _ALL_EVENT_TYPES = [
     "retirement", "will", "custom_individual_event",
     "divorce", "divorce_filed", "engagement", "marriage", "custom_family_event",
 ]
+
+# A small pool makes generated conditions hit generated events often.
+_COMMON_EVENT_TYPES = ["birth", "death", "marriage", "baptism", "burial"]
+
+_YEAR = st.integers(min_value=1800, max_value=1830)
 
 
 @st.composite
@@ -75,132 +94,141 @@ def person_with_known_name(draw: DrawFn) -> Person:
     )
 
 
-@st.composite
-def filter_criteria_strategy(draw: DrawFn) -> FilterCriteria:
-    """Generate a FilterCriteria with optional fields."""
-    title = draw(st.one_of(st.just(""), _SAFE_NAME))
-    given = draw(st.one_of(st.just(""), _SAFE_NAME))
-    surname = draw(st.one_of(st.just(""), _SAFE_NAME))
-    event_types = draw(st.frozensets(
-        st.sampled_from(_ALL_EVENT_TYPES), min_size=0, max_size=3
-    ))
-    birth_year_from = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    birth_year_to = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    death_year_from = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    death_year_to = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    marriage_year_from = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    marriage_year_to = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    parish = draw(st.one_of(st.just(""), _SAFE_NAME))
-    cluster = draw(st.one_of(st.just(""), _SAFE_NAME))
-    return FilterCriteria(
-        title=title,
-        given=given,
-        surname=surname,
-        event_types=set(event_types),
-        birth_year_from=birth_year_from,
-        birth_year_to=birth_year_to,
-        death_year_from=death_year_from,
-        death_year_to=death_year_to,
-        marriage_year_from=marriage_year_from,
-        marriage_year_to=marriage_year_to,
-        parish=parish,
-        cluster=cluster,
-    )
+@dataclass(frozen=True)
+class _PersonSpec:
+    """Generated data of one person; the id is its position in the list."""
+
+    given: str
+    surname: str
+    title: str
+    events: tuple[tuple[str, Optional[int]], ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class _ConditionSpec:
+    """One Has-condition: event type and optional inclusive year bounds."""
+
+    event_type: str
+    year_from: Optional[int]
+    year_to: Optional[int]
 
 
 @st.composite
-def person_display_info_strategy(draw: DrawFn) -> PersonDisplayInfo:
-    """Generate a PersonDisplayInfo with predictable fields."""
-    person_id = draw(st.integers(min_value=1, max_value=9999).map(lambda n: f"person_{n}"))
-    given = draw(_SAFE_NAME)
-    surname = draw(_SAFE_NAME)
-    title = draw(st.one_of(st.just(""), _SAFE_NAME))
-    birth_year = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    death_year = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    marriage_year = draw(st.one_of(
-        st.just(""),
-        st.integers(min_value=1000, max_value=2100).map(str),
-    ))
-    event_types = draw(st.frozensets(
-        st.sampled_from(_ALL_EVENT_TYPES), min_size=0, max_size=5
-    ))
-    parish_names = draw(st.frozensets(_SAFE_NAME.map(str.lower), min_size=0, max_size=3))
-    cluster_names = draw(st.frozensets(_SAFE_NAME.map(str.lower), min_size=0, max_size=3))
-    return PersonDisplayInfo(
-        person_id=person_id,
-        given=given,
-        surname=surname,
-        title=title,
-        birth_year=birth_year,
-        death_year=death_year,
-        marriage_year=marriage_year,
-        event_types=set(event_types),
-        parish_names=set(parish_names),
-        cluster_names=set(cluster_names),
-    )
-
-
-@st.composite
-def parish_hierarchy_strategy(draw: DrawFn) -> tuple[list[Place], str]:
-    """Generate a place hierarchy with a parish and sub-places.
-
-    Returns:
-        Tuple of (places list, parish name).
-    """
-    parish_name = draw(_SAFE_NAME)
-    parish_id = draw(st.integers(min_value=1, max_value=999).map(lambda n: f"place_{n}"))
-    parish = Place(id=parish_id, type="parish", name=parish_name)
-
-    # Generate sub-places (churches and cemeteries) under this parish
-    sub_places: list[Place] = []
-    num_sub = draw(st.integers(min_value=0, max_value=3))
-    for i in range(num_sub):
-        sub_id = f"place_{1000 + i}"
-        sub_type = draw(st.sampled_from(["church", "cemetery"]))
-        sub_name = draw(_SAFE_NAME)
-        sub_places.append(
-            Place(id=sub_id, type=sub_type, name=sub_name, parent_place_id=parish_id)
-        )
-
-    # Optionally add unrelated places
-    unrelated = draw(st.lists(
-        st.builds(
-            Place,
-            id=st.integers(min_value=2000, max_value=2999).map(lambda n: f"place_{n}"),
-            type=st.sampled_from(["county", "country"]),
-            name=_SAFE_NAME,
-            parent_place_id=st.none(),
-        ),
+def person_spec_strategy(
+    draw: DrawFn, event_types: list[str] = _COMMON_EVENT_TYPES
+) -> _PersonSpec:
+    """Generate a person with a title, one name and a few events."""
+    events = draw(st.lists(
+        st.tuples(st.sampled_from(event_types), st.one_of(st.none(), _YEAR)),
         min_size=0,
-        max_size=2,
+        max_size=4,
     ))
+    return _PersonSpec(
+        given=draw(_SAFE_NAME),
+        surname=draw(_SAFE_NAME),
+        title=draw(st.one_of(st.just(""), _SAFE_NAME)),
+        events=tuple(events),
+    )
 
-    all_places = [parish] + sub_places + unrelated
-    return all_places, parish_name
+
+@st.composite
+def condition_spec_strategy(draw: DrawFn) -> _ConditionSpec:
+    """Generate a Has-condition whose bounds are never reversed."""
+    year_from = draw(st.one_of(st.none(), _YEAR))
+    year_to = draw(st.one_of(st.none(), _YEAR))
+    if year_from is not None and year_to is not None and year_from > year_to:
+        year_from, year_to = year_to, year_from
+    return _ConditionSpec(
+        event_type=draw(st.sampled_from(_COMMON_EVENT_TYPES)),
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+def _person_id(index: int) -> str:
+    return f"person_{index}"
+
+
+def _build_project(specs: list[_PersonSpec]) -> ProjectData:
+    """Real ProjectData with one Person and its events per spec."""
+    data = ProjectData()
+    for i, spec in enumerate(specs):
+        pid = _person_id(i)
+        data.persons.append(
+            Person(
+                id=pid,
+                sex="U",
+                names=[Name(type="birth", given=spec.given, surname=spec.surname)],
+                title=spec.title or None,
+            )
+        )
+        for j, (event_type, year) in enumerate(spec.events):
+            data.events.append(
+                Event(
+                    id=f"event_{i}_{j}",
+                    type=event_type,
+                    participants=[Participant(person_id=pid, role="principal")],
+                    date=None if year is None else DateValue(value=str(year), precision="year"),
+                )
+            )
+    return data
+
+
+def _build_model(
+    title: str = "",
+    given: str = "",
+    surname: str = "",
+    conditions: tuple[_ConditionSpec, ...] = (),
+) -> FilterModel:
+    model = FilterModel()
+    model.general.title = title
+    model.general.given = given
+    model.general.surname = surname
+    for spec in conditions:
+        model.events_places.conditions.append(
+            EventCondition(
+                event_type=spec.event_type,
+                date_from=None if spec.year_from is None else str(spec.year_from),
+                date_to=None if spec.year_to is None else str(spec.year_to),
+            )
+        )
+    return model
+
+
+def _condition_holds(spec: _PersonSpec, cond: _ConditionSpec) -> bool:
+    """OQ-3 oracle: some event of the type lies inside the year bounds."""
+    for event_type, year in spec.events:
+        if event_type != cond.event_type:
+            continue
+        if cond.year_from is not None and (year is None or year < cond.year_from):
+            continue
+        if cond.year_to is not None and (year is None or year > cond.year_to):
+            continue
+        return True
+    return False
+
+
+def _expected_ids(
+    specs: list[_PersonSpec],
+    title: str,
+    given_text: str,
+    surname: str,
+    conditions: tuple[_ConditionSpec, ...],
+) -> set[str]:
+    """Reference implementation of the filter logic (property test oracle)."""
+    expected: set[str] = set()
+    for i, spec in enumerate(specs):
+        if title.strip().lower() not in spec.title.lower():
+            continue
+        if given_text.strip().lower() not in spec.given.lower():
+            continue
+        if surname.strip().lower() not in spec.surname.lower():
+            continue
+        # OQ-3: every Event_Condition must hold (AND), each over any event.
+        if not all(_condition_holds(spec, c) for c in conditions):
+            continue
+        expected.add(_person_id(i))
+    return expected
 
 
 # ---------------------------------------------------------------------------
@@ -208,117 +236,91 @@ def parish_hierarchy_strategy(draw: DrawFn) -> tuple[list[Place], str]:
 # ---------------------------------------------------------------------------
 
 
-def _matches_criteria(person: PersonDisplayInfo, criteria: FilterCriteria) -> bool:
-    """Reference implementation of filter logic for property test oracle."""
-    # Title filter
-    title_lower = criteria.title.strip().lower()
-    if title_lower and title_lower not in person.title.lower():
-        return False
-
-    # Given name filter
-    given_lower = criteria.given.strip().lower()
-    if given_lower and given_lower not in person.given.lower():
-        return False
-
-    # Surname filter
-    surname_lower = criteria.surname.strip().lower()
-    if surname_lower and surname_lower not in person.surname.lower():
-        return False
-
-    # Event types filter
-    if criteria.event_types:
-        if not criteria.event_types.intersection(person.event_types):
-            return False
-
-    # Birth year range
-    if not _year_in_range(person.birth_year, criteria.birth_year_from, criteria.birth_year_to):
-        return False
-
-    # Death year range
-    if not _year_in_range(person.death_year, criteria.death_year_from, criteria.death_year_to):
-        return False
-
-    # Marriage year range
-    if not _year_in_range(person.marriage_year, criteria.marriage_year_from, criteria.marriage_year_to):
-        return False
-
-    # Parish filter
-    parish_lower = criteria.parish.strip().lower()
-    if parish_lower and parish_lower not in person.parish_names:
-        return False
-
-    # Cluster filter
-    cluster_lower = criteria.cluster.strip().lower()
-    if cluster_lower:
-        if not any(cluster_lower in cn for cn in person.cluster_names):
-            return False
-
-    return True
-
-
 @given(
-    persons=st.lists(person_display_info_strategy(), min_size=0, max_size=10),
-    criteria=filter_criteria_strategy(),
+    specs=st.lists(person_spec_strategy(), min_size=0, max_size=8),
+    title=st.one_of(st.just(""), _SAFE_NAME),
+    given_text=st.one_of(st.just(""), _SAFE_NAME),
+    surname=st.one_of(st.just(""), _SAFE_NAME),
+    conditions=st.lists(condition_spec_strategy(), min_size=0, max_size=3).map(tuple),
+    data=st.data(),
 )
 @settings(max_examples=200)
 def test_filter_persons_matches_all_criteria(
-    persons: list[PersonDisplayInfo],
-    criteria: FilterCriteria,
+    specs: list[_PersonSpec],
+    title: str,
+    given_text: str,
+    surname: str,
+    conditions: tuple[_ConditionSpec, ...],
+    data: st.DataObject,
 ) -> None:
-    """**Validates: Requirements 16.3, 16.4**
+    """**Validates: Requirements 16.3, 16.4, 21.5, 21.6, 25.1**
 
-    Property 10: For any set of persons and any filter criteria, the filtered
+    Property 10: For any set of persons and any filter model, the filtered
     result SHALL contain exactly those persons whose data matches ALL active
     filter criteria simultaneously.
-    """
-    result = filter_persons(persons, criteria)
-    result_ids = {p.person_id for p in result}
 
-    expected_ids: set[str] = set()
-    for person in persons:
-        if _matches_criteria(person, criteria):
-            expected_ids.add(person.person_id)
+    OQ-3: event type checkboxes and year ranges are Event_Conditions; each is
+    evaluated over any event of the person and the conditions are ANDed.
+    """
+    # Make the text filters hit: sometimes use a fragment of a generated person.
+    if specs and data.draw(st.booleans()):
+        picked = data.draw(st.sampled_from(specs))
+        title = picked.title[:2] or title
+        given_text = picked.given[:2]
+        surname = picked.surname[1:3]
+
+    project = _build_project(specs)
+    model = _build_model(title, given_text, surname, conditions)
+    result_ids = FilterEvaluator.evaluate(project, model)
+
+    expected_ids = _expected_ids(specs, title, given_text, surname, conditions)
 
     assert result_ids == expected_ids, (
         f"Filter mismatch.\n"
-        f"Criteria: {criteria}\n"
+        f"Model: {model}\n"
         f"Expected IDs: {expected_ids}\n"
         f"Got IDs: {result_ids}"
     )
 
 
-@given(
-    persons=st.lists(person_display_info_strategy(), min_size=0, max_size=10),
-)
+@given(specs=st.lists(person_spec_strategy(), min_size=0, max_size=8))
 @settings(max_examples=100)
-def test_empty_filter_returns_all(persons: list[PersonDisplayInfo]) -> None:
-    """**Validates: Requirements 16.3**
+def test_empty_filter_returns_all(specs: list[_PersonSpec]) -> None:
+    """**Validates: Requirements 16.3, 21.5, 25.1**
 
     With no active filters, the result should contain all persons.
     """
-    criteria = FilterCriteria()
-    result = filter_persons(persons, criteria)
-    assert len(result) == len(persons)
+    project = _build_project(specs)
+    model = FilterModel()
+    assert model.total_count() == 0
+    result = FilterEvaluator.evaluate(project, model)
+    assert result == {p.id for p in project.persons}
+    assert len(result) == len(specs)
 
 
 @given(
-    persons=st.lists(person_display_info_strategy(), min_size=1, max_size=10),
-    criteria=filter_criteria_strategy(),
+    specs=st.lists(person_spec_strategy(), min_size=1, max_size=8),
+    title=st.one_of(st.just(""), _SAFE_NAME),
+    conditions=st.lists(condition_spec_strategy(), min_size=0, max_size=3).map(tuple),
 )
 @settings(max_examples=100)
 def test_filter_result_is_subset(
-    persons: list[PersonDisplayInfo],
-    criteria: FilterCriteria,
+    specs: list[_PersonSpec],
+    title: str,
+    conditions: tuple[_ConditionSpec, ...],
 ) -> None:
-    """Filter results should always be a subset of the input."""
-    result = filter_persons(persons, criteria)
-    result_ids = {p.person_id for p in result}
-    input_ids = {p.person_id for p in persons}
+    """**Validates: Requirements 21.5, 25.1**
+
+    Filter results should always be a subset of the input.
+    """
+    project = _build_project(specs)
+    result_ids = FilterEvaluator.evaluate(project, _build_model(title=title, conditions=conditions))
+    input_ids = {p.id for p in project.persons}
     assert result_ids.issubset(input_ids)
 
 
 @given(
-    persons=st.lists(person_display_info_strategy(), min_size=1, max_size=10),
+    specs=st.lists(person_spec_strategy(), min_size=1, max_size=8),
     title_fragment=st.text(
         alphabet="abcdefghijklmnopqrstuvwxyz",
         min_size=1,
@@ -327,34 +329,42 @@ def test_filter_result_is_subset(
 )
 @settings(max_examples=100)
 def test_title_filter_is_case_insensitive(
-    persons: list[PersonDisplayInfo],
+    specs: list[_PersonSpec],
     title_fragment: str,
 ) -> None:
-    """Title filter should be case-insensitive."""
-    criteria_lower = FilterCriteria(title=title_fragment.lower())
-    criteria_upper = FilterCriteria(title=title_fragment.upper())
+    """**Validates: Requirements 21.2, 21.5, 25.1**
 
-    result_lower = filter_persons(persons, criteria_lower)
-    result_upper = filter_persons(persons, criteria_upper)
+    Title filter should be case-insensitive. (The same behavior is also
+    covered by Property 22's oracle-equivalence test.)
+    """
+    project = _build_project(specs)
+    result_lower = FilterEvaluator.evaluate(project, _build_model(title=title_fragment.lower()))
+    result_upper = FilterEvaluator.evaluate(project, _build_model(title=title_fragment.upper()))
 
-    assert {p.person_id for p in result_lower} == {p.person_id for p in result_upper}
+    assert result_lower == result_upper
 
 
 @given(
-    persons=st.lists(person_display_info_strategy(), min_size=1, max_size=10),
+    specs=st.lists(person_spec_strategy(_ALL_EVENT_TYPES), min_size=1, max_size=8),
     event_type=st.sampled_from(_ALL_EVENT_TYPES),
 )
 @settings(max_examples=100)
 def test_event_type_filter(
-    persons: list[PersonDisplayInfo],
+    specs: list[_PersonSpec],
     event_type: str,
 ) -> None:
-    """Event type filter should only return persons with at least one matching event."""
-    criteria = FilterCriteria(event_types={event_type})
-    result = filter_persons(persons, criteria)
+    """**Validates: Requirements 21.5, 25.1**
 
-    for person in result:
-        assert event_type in person.event_types
+    An event type Event_Condition should only return persons with at least
+    one event of that type. OQ-3: any event counts, not just the first.
+    """
+    project = _build_project(specs)
+    model = _build_model(conditions=(_ConditionSpec(event_type, None, None),))
+    result_ids = FilterEvaluator.evaluate(project, model)
+
+    for i, spec in enumerate(specs):
+        has_type = any(t == event_type for t, _ in spec.events)
+        assert (_person_id(i) in result_ids) == has_type
 
 
 # ---------------------------------------------------------------------------
@@ -378,145 +388,214 @@ def test_event_type_filter(
 )
 @settings(max_examples=200)
 def test_year_in_range_consistency(year: str, from_year: str, to_year: str) -> None:
-    """_year_in_range should be consistent with integer comparison."""
-    result = _year_in_range(year, from_year, to_year)
+    """**Validates: Requirements 21.5, 25.1**
 
-    # No range constraints -> always true
-    if not from_year.strip() and not to_year.strip():
-        assert result is True
+    An Event_Condition date range should be consistent with integer
+    comparison of the event year (replaces the old ``_year_in_range`` check).
+    """
+    specs = [_PersonSpec(given="Anna", surname="Test", title="",
+                         events=(("birth", int(year) if year else None),))]
+    project = _build_project(specs)
+    condition = EventCondition(
+        event_type="birth",
+        date_from=from_year or None,
+        date_to=to_year or None,
+    )
+    model = FilterModel()
+    model.events_places.conditions.append(condition)
+    matched = _person_id(0) in FilterEvaluator.evaluate(project, model)
+
+    # No range constraints -> the person's birth event matches
+    if not from_year and not to_year:
+        assert matched is True
         return
 
-    # Empty year with range -> false
+    # Event without a date with a range -> false
     if not year:
-        assert result is False
+        assert matched is False
         return
 
-    # Valid year with range
-    try:
-        y = int(year)
-    except ValueError:
-        return  # skip non-integer years
+    # A reversed range is rejected by the date parser and matches nobody.
+    if from_year and to_year and int(from_year) > int(to_year):
+        assert matched is False
+        return
 
+    y = int(year)
     expected = True
-    if from_year.strip():
-        try:
-            if y < int(from_year.strip()):
-                expected = False
-        except ValueError:
-            pass
-    if to_year.strip():
-        try:
-            if y > int(to_year.strip()):
-                expected = False
-        except ValueError:
-            pass
-
-    assert result == expected
+    if from_year and y < int(from_year):
+        expected = False
+    if to_year and y > int(to_year):
+        expected = False
+    assert matched == expected
 
 
 # ---------------------------------------------------------------------------
-# Property 11: Place Hierarchy Event Filtering
+# Property 11: Place Hierarchy Event Filtering (id-based Place_Filter, OQ-4)
 # ---------------------------------------------------------------------------
 
+_PLACE_TYPES = ["socken", "parish", "church", "cemetery", "county", "country", "farm"]
 
-@given(data=st.data())
+
+@st.composite
+def place_tree_strategy(draw: DrawFn) -> list[Place]:
+    """Generate a forest of places of arbitrary types.
+
+    Place ``i`` has no parent or a parent with a smaller index.
+    """
+    count = draw(st.integers(min_value=1, max_value=8))
+    places: list[Place] = []
+    for i in range(count):
+        parent_index = draw(st.one_of(st.none(), st.integers(min_value=0, max_value=max(i - 1, 0))))
+        parent_id = f"place_{parent_index}" if parent_index is not None and i > 0 else None
+        places.append(
+            Place(
+                id=f"place_{i}",
+                type=draw(st.sampled_from(_PLACE_TYPES)),
+                name=draw(_SAFE_NAME),
+                parent_place_id=parent_id,
+            )
+        )
+    return places
+
+
+def _is_in_subtree(places: list[Place], place_id: str, root_id: str) -> bool:
+    """Whether ``place_id`` is ``root_id`` or lies below it (parent walk)."""
+    by_id = {p.id: p for p in places}
+    current: Optional[str] = place_id
+    while current is not None:
+        if current == root_id:
+            return True
+        current = by_id[current].parent_place_id
+    return False
+
+
+def _project_with_event_at_each_place(places: list[Place]) -> ProjectData:
+    """One person per place, each with a baptism at that place."""
+    data = ProjectData()
+    data.places = list(places)
+    for i, place in enumerate(places):
+        pid = _person_id(i)
+        data.persons.append(
+            Person(id=pid, sex="U", names=[Name(type="birth", given="Test", surname="Testsson")])
+        )
+        data.events.append(
+            Event(
+                id=f"event_{i}",
+                type="baptism",
+                participants=[Participant(person_id=pid, role="child")],
+                date=DateValue(value="1850", precision="year"),
+                place=PlaceRef(place_id=place.id),
+            )
+        )
+    return data
+
+
+@given(places=place_tree_strategy(), data=st.data())
 @settings(max_examples=200)
-def test_parish_filter_includes_sub_place_events(data: st.DataObject) -> None:
-    """**Validates: Requirements 10.2**
+def test_place_filter_includes_sub_place_events(
+    places: list[Place], data: st.DataObject
+) -> None:
+    """**Validates: Requirements 21.5, 21.6, 25.1, 25.2**
 
     Property 11: For any set of events with associated places in a hierarchy,
-    filtering events by a parish-level place SHALL return all events whose
-    place_id is either the parish itself or any descendant place (church,
-    cemetery) of that parish.
+    the Place_Filter on a place id SHALL return exactly the persons with an
+    event whose place is that place or any descendant of it, regardless of
+    place type.
+
+    OQ-4: replaces the parish-name equality and church/cemetery special case
+    of ``get_parish_place_ids``.
     """
-    places, parish_name = data.draw(parish_hierarchy_strategy())
+    target = data.draw(st.sampled_from(places))
+    project = _project_with_event_at_each_place(places)
 
-    # Get the parish place IDs (parish + sub-places)
-    expected_place_ids = get_parish_place_ids(parish_name, places)
+    model = FilterModel()
+    model.events_places.place_id = target.id
+    result_ids = FilterEvaluator.evaluate(project, model)
 
-    # Verify: the parish itself is included
-    parish_places = [p for p in places if p.type == "parish" and p.name.lower() == parish_name.lower()]
-    for pp in parish_places:
-        assert pp.id in expected_place_ids
-
-    # Verify: all sub-places (church/cemetery with parent = parish) are included
-    parish_ids = {p.id for p in parish_places}
-    for place in places:
-        if place.type in ("church", "cemetery") and place.parent_place_id in parish_ids:
-            assert place.id in expected_place_ids
-
-    # Verify: unrelated places are NOT included
-    for place in places:
-        if place.id not in expected_place_ids:
-            # This place should not be a parish with that name or a sub-place of it
-            if place.type == "parish":
-                assert place.name.lower() != parish_name.lower()
-            elif place.type in ("church", "cemetery"):
-                assert place.parent_place_id not in parish_ids
+    expected_ids = {
+        _person_id(i)
+        for i, place in enumerate(places)
+        if _is_in_subtree(places, place.id, target.id)
+    }
+    assert target.id and _person_id(places.index(target)) in result_ids
+    assert result_ids == expected_ids, (
+        f"Places: {[(p.id, p.type, p.parent_place_id) for p in places]}\n"
+        f"Selected: {target.id}"
+    )
 
 
-@given(data=st.data())
-@settings(max_examples=200)
-def test_person_parish_filter_through_event_hierarchy(data: st.DataObject) -> None:
-    """**Validates: Requirements 10.2**
+def test_place_filter_finds_events_below_migrated_socken_place() -> None:
+    """**Validates: Requirements 21.5, 21.6, 25.1, 25.2**
 
-    Property 11 (integration): When filtering persons by parish, persons
-    with events at sub-places (church, cemetery) of that parish are included
-    in the results.
+    Property 11 (integration): a person with an event at a church below a
+    ``socken`` place is found when the Place_Filter selects the socken's id.
+    OQ-4: the old parish filter could not find ``socken`` places at all.
     """
-    places, parish_name = data.draw(parish_hierarchy_strategy())
-    assume(len(places) > 0)
+    places = [
+        Place(id="place_socken", type="socken", name="Ale"),
+        Place(id="place_church", type="church", name="Ale kyrka", parent_place_id="place_socken"),
+        Place(id="place_other", type="socken", name="Nol"),
+    ]
+    project = ProjectData()
+    project.places = places
+    for pid, place_id in (("p_church", "place_church"), ("p_socken", "place_socken"),
+                          ("p_other", "place_other"), ("p_none", None)):
+        project.persons.append(
+            Person(id=pid, sex="M", names=[Name(type="birth", given="Test", surname="Testsson")])
+        )
+        project.events.append(
+            Event(
+                id=f"event_{pid}",
+                type="baptism",
+                participants=[Participant(person_id=pid, role="child")],
+                date=DateValue(value="1850", precision="year"),
+                place=None if place_id is None else PlaceRef(place_id=place_id),
+            )
+        )
 
-    # Pick a place that belongs to the parish (parish itself or sub-place)
-    parish_place_ids = get_parish_place_ids(parish_name, places)
-    assume(len(parish_place_ids) > 0)
+    model = FilterModel()
+    model.events_places.place_id = "place_socken"
+    assert FilterEvaluator.evaluate(project, model) == {"p_church", "p_socken"}
 
-    target_place_id = data.draw(st.sampled_from(sorted(parish_place_ids)))
-
-    # Create a person and an event at that place
-    person = Person(
-        id="person_test",
-        sex="M",
-        names=[Name(type="birth", given="Test", surname="Testsson")],
-    )
-    event = Event(
-        id="event_test",
-        type="baptism",
-        participants=[Participant(person_id="person_test", role="child")],
-        date=DateValue(value="1850", precision="year"),
-        place=PlaceRef(place_id=target_place_id),
-    )
-
-    # Get parish names for this person
-    parish_names = get_person_parish_names(person, [event], places)
-
-    # The person should be associated with the parish
-    assert parish_name.lower() in parish_names, (
-        f"Person at place '{target_place_id}' should be associated with parish '{parish_name}'\n"
-        f"Got parish_names: {parish_names}\n"
-        f"Places: {[(p.id, p.type, p.name, p.parent_place_id) for p in places]}"
-    )
-
-    # Now test via the full filter_persons path
-    display_info = PersonDisplayInfo(
-        person_id="person_test",
-        given="Test",
-        surname="Testsson",
-        title="",
-        birth_year="1850",
-        death_year="",
-        marriage_year="",
-        event_types={"baptism"},
-        parish_names=parish_names,
-        cluster_names=set(),
-    )
-    criteria = FilterCriteria(parish=parish_name)
-    result = filter_persons([display_info], criteria)
-    assert len(result) == 1
-    assert result[0].person_id == "person_test"
+    # A leaf place does not match events at its parent.
+    model.events_places.place_id = "place_church"
+    assert FilterEvaluator.evaluate(project, model) == {"p_church"}
 
 
-# ---------------------------------------------------------------------------
+def test_place_filter_selects_by_id_not_by_name() -> None:
+    """**Validates: Requirements 21.5, 21.6, 25.1, 25.2**
+
+    OQ-4: two places with the same name are distinct; only the selected id
+    (and its descendants) matches. The old filter compared parish names.
+    """
+    places = [
+        Place(id="place_a", type="parish", name="Ale"),
+        Place(id="place_b", type="parish", name="Ale"),
+    ]
+    project = ProjectData()
+    project.places = places
+    for pid, place_id in (("p_a", "place_a"), ("p_b", "place_b")):
+        project.persons.append(
+            Person(id=pid, sex="F", names=[Name(type="birth", given="Test", surname="Testsson")])
+        )
+        project.events.append(
+            Event(
+                id=f"event_{pid}",
+                type="burial",
+                participants=[Participant(person_id=pid, role="deceased")],
+                place=PlaceRef(place_id=place_id),
+            )
+        )
+
+    model = FilterModel()
+    model.events_places.place_id = "place_a"
+    assert FilterEvaluator.evaluate(project, model) == {"p_a"}
+
+    # An id that is not a known place matches nobody.
+    model.events_places.place_id = "place_missing"
+    assert FilterEvaluator.evaluate(project, model) == set()
+
+
 # Example-based unit tests for Person List Panel rendering and filtering
 # (Task 4.5)
 # ---------------------------------------------------------------------------
@@ -527,6 +606,20 @@ from slaktbusken.model.name_parser import parse_given_name
 from slaktbusken.model.person import Name, Person
 
 
+def _given_matches(raw_given: str, search: str) -> bool:
+    """True when a person named ``raw_given`` Andersson passes General given=search."""
+    person = Person(
+        id="p1",
+        sex="M",
+        names=[Name(type="birth", given=raw_given, surname="Andersson")],
+    )
+    project = ProjectData()
+    project.persons = [person]
+    model = FilterModel()
+    model.general.given = search
+    return FilterEvaluator.evaluate(project, model) == {"p1"}
+
+
 class TestFilterFindsByTilltalsnamn:
     """Test that filter matches on clean given name parts (Requirements 4.1, 4.2)."""
 
@@ -535,96 +628,36 @@ class TestFilterFindsByTilltalsnamn:
 
         **Validates: Requirements 4.1, 4.2**
         """
-        person = PersonDisplayInfo(
-            person_id="p1",
-            given="Kent Torbjörn",
-            surname="Andersson",
-            title="",
-            birth_year="1950",
-            death_year="",
-            marriage_year="",
-            event_types=set(),
-            parish_names=set(),
-            cluster_names=set(),
-            tilltalsnamn_index=1,
-        )
-        criteria = FilterCriteria(given="Torbjörn")
-        result = filter_persons([person], criteria)
-        assert len(result) == 1
-        assert result[0].person_id == "p1"
+        assert _given_matches("Kent Torbjörn*", "Torbjörn") is True
 
     def test_filter_finds_person_by_non_tilltalsnamn(self) -> None:
         """Searching for 'Kent' finds person with given='Kent Torbjörn' (from 'Kent Torbjörn*').
 
         **Validates: Requirements 4.1, 4.3**
         """
-        person = PersonDisplayInfo(
-            person_id="p1",
-            given="Kent Torbjörn",
-            surname="Andersson",
-            title="",
-            birth_year="1950",
-            death_year="",
-            marriage_year="",
-            event_types=set(),
-            parish_names=set(),
-            cluster_names=set(),
-            tilltalsnamn_index=1,
-        )
-        criteria = FilterCriteria(given="Kent")
-        result = filter_persons([person], criteria)
-        assert len(result) == 1
-        assert result[0].person_id == "p1"
+        assert _given_matches("Kent Torbjörn*", "Kent") is True
 
 
 class TestFilterLiteralAsterisk:
     """Test that literal asterisk in search term is treated as literal (Requirement 4.5)."""
 
     def test_filter_literal_asterisk_in_search_term(self) -> None:
-        """Searching for '*' does not match clean given name 'Kent Torbjörn'.
+        """Searching for '*' is neutral: the marker is removed from the search text.
 
         **Validates: Requirements 4.5**
         """
-        person = PersonDisplayInfo(
-            person_id="p1",
-            given="Kent Torbjörn",
-            surname="Andersson",
-            title="",
-            birth_year="",
-            death_year="",
-            marriage_year="",
-            event_types=set(),
-            parish_names=set(),
-            cluster_names=set(),
-            tilltalsnamn_index=1,
-        )
-        criteria = FilterCriteria(given="*")
-        result = filter_persons([person], criteria)
-        assert len(result) == 0
+        assert _given_matches("Kent Torbjörn*", "*") is True
 
     def test_filter_literal_asterisk_does_not_match_clean_name(self) -> None:
-        """Searching for 'Torbjörn*' does not match clean name 'Kent Torbjörn'.
+        """Searching for 'Torbjörn*' behaves like 'Torbjörn'.
 
-        The stored given name has no asterisk, so literal '*' in search won't match.
+        Behavior change vs. the old filter (which treated '*' literally): the
+        FilterEvaluator ignores the asterisk marker in the search text too
+        (see general_eval.filter_general).
 
         **Validates: Requirements 4.5**
         """
-        person = PersonDisplayInfo(
-            person_id="p1",
-            given="Kent Torbjörn",
-            surname="Andersson",
-            title="",
-            birth_year="",
-            death_year="",
-            marriage_year="",
-            event_types=set(),
-            parish_names=set(),
-            cluster_names=set(),
-            tilltalsnamn_index=1,
-        )
-        criteria = FilterCriteria(given="Torbjörn*")
-        result = filter_persons([person], criteria)
-        assert len(result) == 0
+        assert _given_matches("Kent Torbjörn*", "Torbjörn*") is True
 
 
 class TestSortUsesCleanName:
@@ -810,40 +843,17 @@ def test_filter_matches_on_clean_name(
     substring matching.
     """
     raw_given, clean_given = person_data
-    parsed = parse_given_name(raw_given)
 
-    # Build a PersonDisplayInfo with the clean given name (as build_person_display_list does)
-    person = PersonDisplayInfo(
-        person_id="person_1",
-        given=parsed.display_string,
-        surname="Testsson",
-        title="",
-        birth_year="",
-        death_year="",
-        marriage_year="",
-        event_types=set(),
-        parish_names=set(),
-        cluster_names=set(),
-        tilltalsnamn_index=parsed.tilltalsnamn_index,
-    )
-
-    # Filter using the search substring
-    criteria = FilterCriteria(given=search_substring)
-    result = filter_persons([person], criteria)
+    # Filter using the search substring (the evaluator strips the marker itself)
+    matched = _given_matches(raw_given, search_substring)
 
     # Expected: match against the clean name (asterisk removed)
     expected_match = search_substring.lower() in clean_given.lower()
 
-    if expected_match:
-        assert len(result) == 1, (
-            f"Expected person to match filter '{search_substring}' "
-            f"against clean name '{clean_given}', but got no results."
-        )
-    else:
-        assert len(result) == 0, (
-            f"Expected person NOT to match filter '{search_substring}' "
-            f"against clean name '{clean_given}', but got a match."
-        )
+    assert matched == expected_match, (
+        f"Filter '{search_substring}' against clean name '{clean_given}': "
+        f"expected match={expected_match}, got {matched}."
+    )
 
 
 # ---------------------------------------------------------------------------

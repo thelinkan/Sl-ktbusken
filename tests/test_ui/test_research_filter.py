@@ -9,6 +9,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from slaktbusken.model.filtering.filter_evaluator import FilterEvaluator
+from slaktbusken.model.filtering.filter_model import (
+    FilterModel,
+    GeneralSettings,
+    ResearchSettings,
+)
 from slaktbusken.model.person import Name, Person
 from slaktbusken.model.project import ProjectData
 from slaktbusken.model.research_case import (
@@ -16,12 +22,7 @@ from slaktbusken.model.research_case import (
     ResearchCase,
     ResearchEntityLink,
 )
-from slaktbusken.services.research_index import ResearchIndex
-from slaktbusken.ui.person_list_panel import (
-    FilterCriteria,
-    build_person_display_list,
-    filter_persons,
-)
+from slaktbusken.ui.dialogs.filter_dialog.research_cases_tab import ResearchCasesTab
 
 
 def _person(person_id: str, given: str, surname: str = "Test") -> Person:
@@ -80,13 +81,13 @@ def project() -> ProjectData:
     return data
 
 
-def _run(data: ProjectData, **criteria: str) -> list[str]:
-    index = ResearchIndex(data)
-    display = build_person_display_list(
-        data.persons, data.events, data.places, research_index=index
+def _run(data: ProjectData, given: str = "", **research: str) -> list[str]:
+    """Evaluate a FilterModel with the research fields (and optionally ``given``)."""
+    model = FilterModel(
+        general=GeneralSettings(given=given),
+        research=ResearchSettings(**research),
     )
-    found = filter_persons(display, FilterCriteria(**criteria), None, index)
-    return sorted(p.person_id for p in found)
+    return sorted(FilterEvaluator.evaluate(data, model))
 
 
 ALL = ["person_1", "person_2", "person_3", "person_4", "person_5"]
@@ -97,40 +98,40 @@ class TestExistence:
         assert _run(project) == ALL
 
     def test_has(self, project: ProjectData) -> None:
-        assert _run(project, research_existence="has") == [
+        assert _run(project, cases="has") == [
             "person_2", "person_3", "person_4", "person_5",
         ]
 
     def test_none(self, project: ProjectData) -> None:
-        assert _run(project, research_existence="none") == ["person_1"]
+        assert _run(project, cases="none") == ["person_1"]
 
     def test_none_ignores_status_and_action(self, project: ProjectData) -> None:
         assert _run(
             project,
-            research_existence="none",
-            research_status="open",
-            research_action="pending",
+            cases="none",
+            status="open",
+            actions="pending",
         ) == ["person_1"]
 
 
 class TestStatus:
     def test_open_means_at_least_one_case_not_closed(self, project: ProjectData) -> None:
-        assert _run(project, research_status="open") == ["person_2", "person_4", "person_5"]
+        assert _run(project, status="open") == ["person_2", "person_4", "person_5"]
 
     def test_closed_only_requires_cases_and_all_closed(self, project: ProjectData) -> None:
         # Eva has an open case too, so she is not "closed only". Anna has no cases.
-        assert _run(project, research_status="closed_only") == ["person_3"]
+        assert _run(project, status="closed_only") == ["person_3"]
 
 
 class TestActions:
     def test_pending(self, project: ProjectData) -> None:
-        assert _run(project, research_action="pending") == ["person_2", "person_5"]
+        assert _run(project, actions="pending") == ["person_2", "person_5"]
 
     def test_completed(self, project: ProjectData) -> None:
-        assert _run(project, research_action="completed") == ["person_3", "person_5"]
+        assert _run(project, actions="completed") == ["person_3", "person_5"]
 
     def test_no_actions_means_a_case_without_any(self, project: ProjectData) -> None:
-        assert _run(project, research_action="none") == ["person_4"]
+        assert _run(project, actions="none") == ["person_4"]
 
 
 class TestSameCaseRule:
@@ -138,31 +139,32 @@ class TestSameCaseRule:
 
     def test_open_and_pending_needs_one_case_with_both(self, project: ProjectData) -> None:
         # Eva's pending action is on her closed case, her open case has none.
-        assert _run(project, research_status="open", research_action="pending") == ["person_2"]
+        assert _run(project, status="open", actions="pending") == ["person_2"]
 
     def test_closed_only_with_pending(self, project: ProjectData) -> None:
-        assert _run(project, research_status="closed_only", research_action="pending") == []
+        assert _run(project, status="closed_only", actions="pending") == []
 
     def test_open_and_completed_matches_eva_through_her_open_case(
         self, project: ProjectData
     ) -> None:
-        assert _run(project, research_status="open", research_action="completed") == ["person_5"]
+        assert _run(project, status="open", actions="completed") == ["person_5"]
 
 
 class TestOtherFilters:
     def test_existing_filters_still_work_alongside_research(self, project: ProjectData) -> None:
         assert _run(project, given="bo") == ["person_2"]
-        assert _run(project, given="a", research_existence="has") == ["person_3", "person_4", "person_5"]
-        assert _run(project, given="anna", research_existence="has") == []
+        assert _run(project, given="a", cases="has") == ["person_3", "person_4", "person_5"]
+        assert _run(project, given="anna", cases="has") == []
 
-    def test_without_an_index_nobody_has_research(self, project: ProjectData) -> None:
-        display = build_person_display_list(project.persons, project.events, project.places)
-        assert filter_persons(display, FilterCriteria(research_existence="has")) == []
-        assert len(filter_persons(display, FilterCriteria(research_existence="none"))) == 5
+    def test_without_research_data_nobody_has_research(self, project: ProjectData) -> None:
+        project.research_cases = []
+        project.research_actions = []
+        assert _run(project, cases="has") == []
+        assert len(_run(project, cases="none")) == 5
 
     def test_dangling_case_link_does_not_count(self, project: ProjectData) -> None:
         project.research_cases.append(_case("case_ghost", "open", "person_404"))
-        assert "person_404" not in _run(project, research_existence="has")
+        assert "person_404" not in _run(project, cases="has")
 
 
 class TestDialog:
@@ -170,49 +172,46 @@ class TestDialog:
     def qapp(self):
         return QApplication.instance() or QApplication([])
 
-    def test_selection_reaches_criteria_and_clear_resets(self, qapp) -> None:
-        from slaktbusken.ui.dialogs.filter_dialog import FilterDialog
+    @staticmethod
+    def _select(tab: ResearchCasesTab, name: str, key: str) -> None:
+        combo = tab._combos[name]
+        combo.setCurrentIndex(combo.findData(key))
 
-        dialog = FilterDialog()
-        received: list[FilterCriteria] = []
-        dialog.filter_applied.connect(received.append)
+    def test_selection_reaches_model_and_reset_clears(self, qapp) -> None:
+        model = FilterModel()
+        tab = ResearchCasesTab(model.research)
+        changes: list[int] = []
+        tab.changed.connect(lambda: changes.append(1))
 
-        dialog._research_existence_combo.setCurrentIndex(
-            dialog._research_existence_combo.findData("has")
+        self._select(tab, "cases", "has")
+        self._select(tab, "status", "open")
+        self._select(tab, "actions", "pending")
+        assert changes
+        assert (model.research.cases, model.research.status, model.research.actions) == (
+            "has", "open", "pending",
         )
-        dialog._research_status_combo.setCurrentIndex(
-            dialog._research_status_combo.findData("open")
-        )
-        dialog._research_action_combo.setCurrentIndex(
-            dialog._research_action_combo.findData("pending")
-        )
-        dialog._on_apply()
-        assert (
-            received[-1].research_existence,
-            received[-1].research_status,
-            received[-1].research_action,
-        ) == ("has", "open", "pending")
 
-        dialog._on_clear()
-        dialog._on_apply()
-        assert (
-            received[-1].research_existence,
-            received[-1].research_status,
-            received[-1].research_action,
-        ) == ("all", "all", "all")
+        model.research = ResearchSettings()
+        tab.load_from(model.research)
+        assert (model.research.cases, model.research.status, model.research.actions) == (
+            "all", "all", "all",
+        )
+        assert [tab._combos[n].currentData() for n in ("cases", "status", "actions")] == [
+            "all", "all", "all",
+        ]
 
     def test_none_disables_and_resets_the_dependent_filters(self, qapp) -> None:
-        from slaktbusken.ui.dialogs.filter_dialog import FilterDialog
+        model = FilterModel()
+        tab = ResearchCasesTab(model.research)
+        self._select(tab, "status", "open")
+        self._select(tab, "cases", "none")
+        assert not tab._combos["status"].isEnabled()
+        assert tab._combos["status"].currentData() == "all"
+        assert model.research.status == "all"
+        assert not tab._combos["actions"].isEnabled()
+        assert tab._combos["status"].toolTip() == "Gäller inte personer som saknar forskningsärenden."
 
-        dialog = FilterDialog()
-        dialog._research_status_combo.setCurrentIndex(
-            dialog._research_status_combo.findData("open")
-        )
-        dialog._research_existence_combo.setCurrentIndex(
-            dialog._research_existence_combo.findData("none")
-        )
-        assert not dialog._research_status_combo.isEnabled()
-        assert dialog._research_status_combo.currentData() == "all"
-        assert not dialog._research_action_combo.isEnabled()
-        dialog._on_clear()
-        assert dialog._research_status_combo.isEnabled()
+        model.research = ResearchSettings()
+        tab.load_from(model.research)
+        assert tab._combos["status"].isEnabled()
+        assert tab._combos["status"].toolTip() == ""

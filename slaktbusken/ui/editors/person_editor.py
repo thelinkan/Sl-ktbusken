@@ -1844,6 +1844,7 @@ class PersonEditor(EditorRegistryParticipant, QWidget):
             project_data=self._project_data,
             residence=fact,
             person_id=self._person.id if self._person else None,
+            project_folder=self._project_folder,
         )
         editor.setMaximumWidth(720)
         scroll.setWidget(editor)
@@ -1858,8 +1859,8 @@ class PersonEditor(EditorRegistryParticipant, QWidget):
         layout.addWidget(button_box)
 
         def on_save():
-            # Validate role length
-            if not editor.validate_role():
+            # Validate role and note length
+            if not editor.validate_role() or not editor.validate_notes():
                 return
             # Build the updated fact from the editor fields
             updated = editor.build_fact_from_fields()

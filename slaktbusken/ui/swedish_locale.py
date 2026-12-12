@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
-from typing import Optional
+from typing import Iterable, Optional
 
 from slaktbusken.model.residence import Endpoint, EndpointKind, classify_endpoint
 
@@ -102,6 +102,56 @@ EVENT_TYPE_LABELS: dict[str, str] = {
     **INDIVIDUAL_EVENT_TYPE_LABELS,
     **FAMILY_EVENT_TYPE_LABELS,
 }
+
+# Display order of event types in the filter's event type combo (Requirement
+# 10.16). Only used for sorting that combo; EVENT_TYPE_LABELS is unchanged.
+EVENT_TYPE_DISPLAY_ORDER: tuple[str, ...] = (
+    "birth",
+    "baptism",
+    "engagement",
+    "marriage",
+    "death",
+    "burial",
+    "flytt",
+    "emigration",
+    "immigration",
+    "adoption",
+    "adoption_ended",
+    "foster_home",
+    "foster_home_ended",
+    "confirmation",
+    "blessing",
+    "cremation",
+    "graduation",
+    "census",
+    "name_change",
+    "retirement",
+    "will",
+    "divorce",
+    "divorce_filed",
+    "first_communion",
+    "custom_individual_event",
+    "custom_family_event",
+)
+
+
+def order_event_types(keys: Iterable[str]) -> list[str]:
+    """Order type keys by EVENT_TYPE_DISPLAY_ORDER; unlisted keys follow in
+    their given order. Duplicates are dropped."""
+    unique = list(dict.fromkeys(keys))
+    present = set(unique)
+    listed = [k for k in dict.fromkeys(EVENT_TYPE_DISPLAY_ORDER) if k in present]
+    listed_set = set(listed)
+    return listed + [k for k in unique if k not in listed_set]
+
+
+def ordered_event_type_items() -> list[tuple[str, str]]:
+    """Return (key, label) pairs in display order.
+
+    Keys of EVENT_TYPE_DISPLAY_ORDER come first (unknown keys skipped), then
+    the remaining EVENT_TYPE_LABELS entries in their existing order.
+    """
+    return [(k, EVENT_TYPE_LABELS[k]) for k in order_event_types(EVENT_TYPE_LABELS)]
 
 # Relationship labels (släktskapsbenämningar)
 RELATIONSHIP_LABELS: dict[str, str] = {
@@ -244,6 +294,134 @@ RESEARCH_ENTITY_TYPE_LABELS: dict[str, str] = {
     "dna_match": "DNA-matchning",
     "dna_cluster": "DNA-kluster",
 }
+
+
+# ---------------------------------------------------------------------------
+# Filter dialog labels (extend-filter spec, Requirement 24)
+#
+# Plain string constants only, so the Qt-free filter model can import them.
+# Event type labels reuse EVENT_TYPE_LABELS and gender labels reuse SEX_LABELS;
+# an event type without a label shows its key verbatim (get_event_type_label).
+# ---------------------------------------------------------------------------
+
+# Dialog title
+FILTER_DIALOG_TITLE = "Filter"
+
+# Tab titles
+FILTER_TAB_GENERAL = "Allmänt"
+FILTER_TAB_EVENTS_PLACES = "Händelser och platser"
+FILTER_TAB_RELATIONSHIPS = "Släktskap"
+FILTER_TAB_DNA_CLUSTERS = "DNA och Kluster"
+FILTER_TAB_RESEARCH = "Forskningsärenden"
+FILTER_TAB_WITH_COUNT = "{label} ({count})"
+
+# Buttons
+FILTER_BUTTON_OK = "OK"
+FILTER_BUTTON_APPLY = "Verkställ"
+FILTER_BUTTON_CANCEL = "Avbryt"
+
+# Sidebar
+FILTER_SIDEBAR_HEADING = "Aktiva filter ({count})"
+FILTER_SIDEBAR_AND_NOTE = "Alla villkor kombineras med OCH"
+FILTER_SIDEBAR_CLEAR_ALL = "Rensa alla filter"
+FILTER_SIDEBAR_REMOVE_TOOLTIP = "Ta bort detta villkor"
+
+# General tab
+FILTER_FIELD_GIVEN = "Förnamn"
+FILTER_FIELD_SURNAME = "Efternamn"
+FILTER_FIELD_BIRTH_SURNAME = "Födelseefternamn"
+FILTER_FIELD_TITLE = "Titel"
+FILTER_FIELD_OCCUPATION = "Yrke"
+FILTER_FIELD_NOTES = "Anteckningar"
+FILTER_FIELD_GENDER = "Kön"
+FILTER_GENDER_ALL = "Alla"
+
+# Events and places tab
+FILTER_FIELD_PLACE = "Plats"
+FILTER_PLACE_PLACEHOLDER = "— Välj plats —"
+FILTER_FIELD_SOURCE = "Källa"
+FILTER_SOURCE_PLACEHOLDER = "— Välj källa —"
+FILTER_MISSING_SOURCE = "(okänd källa)"
+FILTER_EVENT_CONDITIONS_HEADING = "Händelsevillkor"
+FILTER_ADD_CONDITION = "Lägg till villkor"
+FILTER_REMOVE_CONDITION = "Ta bort"
+FILTER_ADD_CONDITION_DISABLED_TOOLTIP = "Högst 20 händelsevillkor kan läggas till."
+
+CONDITION_TYPE_LABELS: dict[str, str] = {
+    "has": "Har",
+    "missing": "Saknar",
+    "multiple": "Flera",
+}
+FILTER_ALL_EVENT_TYPES = "Alla händelsetyper"
+FILTER_DATE_FROM = "Från"
+FILTER_DATE_TO = "Till"
+
+FILTER_PLACE_OPTION_LABELS: dict[str, str] = {
+    "empty": "—",
+    "has": "Har plats",
+    "missing": "Saknar plats",
+    "specific": "Viss plats",
+}
+FILTER_SOURCE_OPTION_LABELS: dict[str, str] = {
+    "all": "Alla",
+    "has": "Har källa",
+    "missing": "Saknar källa",
+}
+FILTER_CAUSE_OF_DEATH_OPTION_LABELS: dict[str, str] = {
+    "all": "Alla",
+    "has": "Har dödsorsak",
+    "missing": "Saknar dödsorsak",
+    "specific": "Viss dödsorsak",
+}
+FILTER_CAUSE_OF_DEATH_PLACEHOLDER = "Dödsorsak innehåller..."
+
+# Relationships tab
+FILTER_FIELD_BIOLOGICAL_PARENTS = "Biologiska föräldrar"
+FILTER_BIOLOGICAL_PARENTS_LABELS: dict[str, str] = {
+    "all": "Alla",
+    "has_both": "Har båda",
+    "missing_exactly_one": "Saknar exakt en",
+    "missing_at_least_one": "Saknar minst en",
+    "missing_both": "Saknar båda",
+}
+FILTER_FIELD_CHILDREN = "Barn"
+FILTER_FIELD_PARTNERS = "Partner"
+FILTER_FIELD_SIBLINGS = "Syskon"
+FILTER_HAS_MISSING_LABELS: dict[str, str] = {
+    "all": "Alla",
+    "has": "Har",
+    "missing": "Saknar",
+}
+FILTER_SIBLINGS_LABELS: dict[str, str] = {
+    "all": "Alla",
+    "has_biological": "Har biologiska",
+    "has": "Har biologiska, adoptiv och/eller foster",
+    "missing": "Saknar",
+}
+FILTER_ANCESTOR_SECTION = "Förfäder till"
+FILTER_DESCENDANT_SECTION = "Efterkommande till"
+FILTER_INCLUDE_ADOPTIVE = "Inkludera adoptivrelationer"
+FILTER_INCLUDE_FOSTER = "Inkludera fosterrelationer"
+FILTER_PERSON_PLACEHOLDER = "— Välj person —"
+FILTER_MISSING_PERSON = "(saknad person)"
+FILTER_NAMELESS_PERSON = "(namnlös person)"
+FILTER_MISSING_PLACE = "(okänd plats)"
+
+# DNA and clusters tab
+FILTER_FIELD_DNA_PROFILE = "DNA-profil"
+FILTER_DNA_PROFILE_LABELS: dict[str, str] = {
+    "all": "Alla",
+    "has": "Har DNA-profil",
+    "missing": "Saknar DNA-profil",
+}
+FILTER_FIELD_DNA_MATCH = "DNA-träff med"
+FILTER_FIELD_CLUSTER = "Kluster"
+FILTER_CLUSTER_PLACEHOLDER = "Klusternamn..."
+
+# Error messages ("{villkor}" and "{fält}" are filled in by the caller)
+FILTER_ERROR_DATE_ORDER = "{villkor}: Från-datumet ligger efter till-datumet."
+FILTER_ERROR_DATE_UNREADABLE = "{fält}: Datumet kunde inte läsas."
+FILTER_ERROR_APPLY_FAILED = "Filtret kunde inte tillämpas."
 
 
 # ---------------------------------------------------------------------------

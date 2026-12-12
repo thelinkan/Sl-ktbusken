@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QSpacerItem,
@@ -64,6 +65,11 @@ from slaktbusken.model.person import Person
 from slaktbusken.model.project import ProjectData
 from slaktbusken.model.source import Source
 from slaktbusken.services.event_media_service import EventMediaService
+from slaktbusken.services.source_lookup import (
+    find_identical_source,
+    find_source_for_reference,
+)
+from slaktbusken.ui.editors.source_reference_offer import offer_missing_references
 from slaktbusken.services.source_aspects import (
     ASPECT_LABELS,
     get_aspects_for_event_type,
@@ -85,7 +91,11 @@ from slaktbusken.ui.generated.ui_event_editor import Ui_EventEditor
 from slaktbusken.ui.research_gateway import ResearchSection
 from slaktbusken.ui.widgets.search_combo_box import SearchComboBox, sort_by_display_text
 from slaktbusken.services.safe_io import is_safe_media_extension, resolve_within
-from slaktbusken.ui.swedish_locale import get_event_type_label, SOURCE_QUALITY_LABELS
+from slaktbusken.ui.swedish_locale import (
+    SOURCE_QUALITY_LABELS,
+    get_event_type_label,
+    order_event_types,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +132,11 @@ _CONTEXT_ORDER = (
     CitationContext.PLACE,
     CitationContext.FROM_PLACE,
 )
+_NOTE_COLUMN = 2
 _CONTEXT_COLUMN = 3
+
+# Sources visible at once in the "Källhänvisningar" table without scrolling.
+_SOURCE_VISIBLE_ROWS = 3
 
 # Individual event types
 INDIVIDUAL_EVENT_TYPES: list[str] = [
@@ -414,6 +428,8 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         scroll_area.setWidget(inner_widget)
 
         outer_layout.addWidget(scroll_area)
+        self._scroll_area = scroll_area
+        self._outer_layout = outer_layout
 
         self._replace_participant_person_combo()
         self._setup_tables()
@@ -426,6 +442,10 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         self._setup_photo_section()
         self._setup_event_media_section()
         self._setup_research_section()
+        self._setup_event_notes_section()
+        self._setup_source_note_editing()
+        # After the sections above, which insert themselves before the status label.
+        self._move_save_bar_below_scroll_area()
         self._connect_signals()
 
         # Hide the old "Media" section from the .ui file (replaced by Foton + Annan media)
@@ -463,6 +483,120 @@ class EventEditor(EditorRegistryParticipant, QWidget):
     # Private: setup
     # ------------------------------------------------------------------
 
+    def _setup_event_notes_section(self) -> None:
+        """Add the "Anteckning om händelsen" field: one note for the whole event.
+
+        It sits above the source references, whose notes are about one
+        citation each.
+        """
+        self._event_notes_group = QGroupBox("Anteckning om händelsen", self._ui.main_layout.parentWidget())
+        group_layout = QVBoxLayout(self._event_notes_group)
+        self._event_notes_edit = QPlainTextEdit(self._event_notes_group)
+        self._event_notes_edit.setPlaceholderText(
+            "Valfri anteckning om händelsen i sin helhet"
+        )
+        # Room for about four lines; the field grows with the window.
+        line_height = self._event_notes_edit.fontMetrics().lineSpacing()
+        self._event_notes_edit.setMinimumHeight(line_height * 4 + 16)
+        group_layout.addWidget(self._event_notes_edit)
+
+        main_layout = self._ui.main_layout
+        main_layout.insertWidget(
+            main_layout.indexOf(self._ui.sources_group), self._event_notes_group
+        )
+
+    def _setup_source_note_editing(self) -> None:
+        """Let the user read and edit the whole note of a källhänvisning.
+
+        The table shows a note on one line, cut off when it is long. The note
+        opens in a multi-line dialog from the "Redigera anteckning" button or
+        by double-clicking its cell, and the whole text is the cell's tooltip.
+        """
+        self._edit_source_note_button = QPushButton("Redigera anteckning")
+        self._edit_source_note_button.setToolTip(
+            "Visa och redigera hela anteckningen för vald källhänvisning"
+        )
+        self._edit_source_note_button.setEnabled(False)
+        layout = self._ui.sources_buttons_layout
+        # Before the stretch at the end, next to "Öppna källa".
+        layout.insertWidget(layout.count() - 1, self._edit_source_note_button)
+        self._edit_source_note_button.clicked.connect(self._on_edit_source_note)
+        self._ui.sources_table.itemSelectionChanged.connect(
+            lambda: self._edit_source_note_button.setEnabled(
+                bool(self._ui.sources_table.selectedItems())
+            )
+        )
+        self._ui.sources_table.cellDoubleClicked.connect(
+            self._on_source_table_double_clicked
+        )
+
+    def _on_source_table_double_clicked(self, row: int, column: int) -> None:
+        """Open the note editor when the note cell of a row is double-clicked."""
+        if column == _NOTE_COLUMN:
+            self._edit_source_note(row)
+
+    def _on_edit_source_note(self) -> None:
+        """Open the note of the selected källhänvisning in the note editor."""
+        selected = self._ui.sources_table.selectedItems()
+        if not selected:
+            self._update_status("Välj en källhänvisning att redigera anteckningen för.")
+            return
+        self._edit_source_note(selected[0].row())
+
+    def _edit_source_note(self, row: int) -> None:
+        """Show the whole note of ``row`` in a dialog and store the edited text."""
+        from slaktbusken.ui.dialogs.note_edit_dialog import NoteEditDialog
+
+        source_item = self._ui.sources_table.item(row, 0)
+        heading = source_item.text() if source_item is not None else ""
+        dialog = NoteEditDialog(
+            "Anteckning om källhänvisning",
+            self._row_note(row),
+            heading=heading,
+            parent=self,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._set_row_note(row, dialog.text)
+        self._clear_status()
+
+    def _row_note(self, row: int) -> str:
+        """The whole note of a källhänvisning row (the cell shows it on one line)."""
+        item = self._ui.sources_table.item(row, _NOTE_COLUMN)
+        if item is None:
+            return ""
+        stored = item.data(Qt.ItemDataRole.UserRole)
+        return stored if isinstance(stored, str) else item.text()
+
+    def _set_row_note(self, row: int, note: str) -> None:
+        """Store ``note`` in a row; the cell shows one line and the tooltip all of it."""
+        item = self._ui.sources_table.item(row, _NOTE_COLUMN)
+        if item is None:
+            return
+        item.setData(Qt.ItemDataRole.UserRole, note)
+        item.setText(" ".join(note.split()))
+        item.setToolTip(note)
+
+    def _move_save_bar_below_scroll_area(self) -> None:
+        """Put the status message and the Spara/Avbryt buttons outside the scroll area.
+
+        The generated form places them last in the scrolling content, so they
+        were out of sight until the user scrolled to the bottom. They now sit in
+        a bar under the scroll area, always visible, like the buttons of the
+        Boende dialog.
+        """
+        ui = self._ui
+        content_layout = ui.main_layout
+        content_layout.removeWidget(ui.status_label)
+        content_layout.removeItem(ui.buttons_layout)
+        ui.buttons_layout.setParent(None)  # a layout can only have one parent
+
+        self._save_bar = QWidget(self)
+        bar_layout = QVBoxLayout(self._save_bar)
+        bar_layout.setContentsMargins(9, 4, 9, 9)
+        bar_layout.addWidget(ui.status_label)
+        bar_layout.addLayout(ui.buttons_layout)
+        self._outer_layout.addWidget(self._save_bar)
+
     def _setup_tables(self) -> None:
         """Configure table appearances and sizing."""
         # Participants table
@@ -486,7 +620,20 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         table = self._ui.sources_table
         table.horizontalHeader().setStretchLastSection(True)
         table.setEditTriggers(table.EditTrigger.NoEditTriggers)
-        table.setMinimumHeight(80)
+        # Tall enough to show _SOURCE_VISIBLE_ROWS sources at once. A row holds
+        # the "Gäller" combo box, so it must be at least as tall as that.
+        probe = QComboBox(table)
+        combo_height = probe.sizeHint().height()
+        probe.setParent(None)
+        probe.deleteLater()
+        row_height = max(table.verticalHeader().defaultSectionSize(), combo_height)
+        table.verticalHeader().setDefaultSectionSize(row_height)
+        table.setMinimumHeight(
+            row_height * _SOURCE_VISIBLE_ROWS
+            + table.horizontalHeader().height()
+            + 2 * table.frameWidth()
+            + table.horizontalScrollBar().sizeHint().height()
+        )
         # Set column widths: Källa gets more space, Kvalitet and Anteckning narrower
         header = table.horizontalHeader()
         header.resizeSection(0, 300)
@@ -750,7 +897,7 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         """Fill combo boxes with available options from project data."""
         # Event type combo (Swedish labels, English keys as data)
         self._ui.type_combo.clear()
-        for event_type in ALL_EVENT_TYPES:
+        for event_type in order_event_types(ALL_EVENT_TYPES):
             self._ui.type_combo.addItem(get_event_type_label(event_type), event_type)
 
         # Person combo for participants (candidate list, possibly filtered to
@@ -1118,6 +1265,9 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         if self._event.cause_of_death:
             self._ui.cause_of_death_input.setText(self._event.cause_of_death)
 
+        # Note about the whole event
+        self._event_notes_edit.setPlainText(self._event.notes)
+
         # Participants
         for participant in self._event.participants:
             self._add_participant_row(participant)
@@ -1280,12 +1430,13 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         quality_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
         quality_item.setData(Qt.ItemDataRole.UserRole, source_ref.quality)
 
-        note_item = QTableWidgetItem(source_ref.note)
+        note_item = QTableWidgetItem()
         note_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
 
         table.setItem(row, 0, source_item)
         table.setItem(row, 1, quality_item)
-        table.setItem(row, 2, note_item)
+        table.setItem(row, _NOTE_COLUMN, note_item)
+        self._set_row_note(row, source_ref.note)
 
         context_combo = QComboBox()
         for option in _CONTEXT_ORDER:
@@ -1493,29 +1644,19 @@ class EventEditor(EditorRegistryParticipant, QWidget):
             self._update_status("Klistra in en referenstext att söka efter.")
             return
 
-        ref_lower = ref_text.lower()
-
-        # Try exact match on reference_text first, then substring match
-        best_match: Optional[Source] = None
-        for source in self._project_data.sources:
-            if source.reference_text and source.reference_text.lower() == ref_lower:
-                best_match = source
-                break
-            if source.provider_ref and source.provider_ref.lower() == ref_lower:
-                best_match = source
-                break
-
-        # If no exact match, try substring matching
-        if best_match is None:
-            for source in self._project_data.sources:
-                if source.reference_text and ref_lower in source.reference_text.lower():
-                    best_match = source
-                    break
-                if source.title and ref_lower in source.title.lower():
-                    best_match = source
-                    break
+        # Match on identity (the normalised reference text, the Arkiv Digital
+        # AID and so on), not only on the pasted text, which the source editor
+        # rewrites when it saves the source.
+        identical = find_identical_source(self._project_data.sources, ref_text)
+        best_match = identical or find_source_for_reference(
+            self._project_data.sources, ref_text
+        )
 
         if best_match is not None:
+            if identical is not None:
+                # The source is the one searched for: offer to complete it with
+                # an Arkiv Digital / Riksarkivet ID it does not have yet.
+                offer_missing_references(self, identical, ref_text)
             # Select in combo
             idx = self._ui.source_combo.findData(best_match.id)
             if idx >= 0:
@@ -2377,6 +2518,7 @@ class EventEditor(EditorRegistryParticipant, QWidget):
             type=event_type,
             custom_type_name=custom_type_name,
             cause_of_death=cause_of_death,
+            notes=self._event_notes_edit.toPlainText().strip(),
             date=form_date,
             place_id=place_id,
             from_place_id=from_place_id,
@@ -2450,7 +2592,7 @@ class EventEditor(EditorRegistryParticipant, QWidget):
         for row in range(table.rowCount()):
             source_id = table.item(row, 0).data(Qt.ItemDataRole.UserRole)
             quality = table.item(row, 1).data(Qt.ItemDataRole.UserRole)
-            note = table.item(row, 2).text()
+            note = self._row_note(row)
             aspects = table.item(row, 0).data(Qt.ItemDataRole.UserRole + 1) or []
             source_refs.append(
                 SourceRef(source_id=source_id, quality=quality, note=note, aspects=aspects)

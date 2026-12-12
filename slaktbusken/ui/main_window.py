@@ -24,6 +24,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from slaktbusken import DISPLAY_VERSION
+from slaktbusken.diagnostics import LOG_DIR
+from slaktbusken.ui.error_reporting import (
+    copy_diagnostics,
+    open_issue_list,
+    open_issue_page,
+    open_log_folder,
+)
 from slaktbusken.ui.widgets.progress_overlay import ProgressOverlay
 
 if TYPE_CHECKING:
@@ -59,7 +67,7 @@ class MainWindow(QMainWindow):
         self._app = app
         self._current_view = ViewType.FAMILY
 
-        self.setWindowTitle("Släktbusken")
+        self.setWindowTitle(f"Släktbusken {DISPLAY_VERSION}")
         self.resize(1200, 800)
 
         self._setup_actions()
@@ -275,6 +283,15 @@ class MainWindow(QMainWindow):
             self._app.show_main_person
         )
 
+        # Förstoringsglas (växlingsknapp i verktygsfältet)
+        self.action_magnifier = QAction("Förstoringsglas", self)
+        self.action_magnifier.setCheckable(True)
+        self.action_magnifier.setChecked(False)
+        self.action_magnifier.setToolTip(
+            "Visa ett förstoringsglas som följer musen i diagrammet"
+        )
+        self.action_magnifier.toggled.connect(self._toggle_magnifier)
+
         # Visa/dölj personlista
         self.action_toggle_person_list = QAction("&Personlista", self)
         self.action_toggle_person_list.setShortcut(QKeySequence("F9"))
@@ -398,6 +415,25 @@ class MainWindow(QMainWindow):
 
         # Hjälp (Help)
         self.menu_help = menu_bar.addMenu("&Hjälp")
+        self.action_report_bug = QAction("&Rapportera ett fel...", self)
+        self.action_report_bug.triggered.connect(lambda: open_issue_page())
+        self.menu_help.addAction(self.action_report_bug)
+
+        self.action_known_issues = QAction("Kända &fel och förslag", self)
+        self.action_known_issues.triggered.connect(open_issue_list)
+        self.menu_help.addAction(self.action_known_issues)
+
+        self.action_copy_diagnostics = QAction(
+            "&Kopiera felsökningsinformation", self
+        )
+        self.action_copy_diagnostics.triggered.connect(self._copy_diagnostics)
+        self.menu_help.addAction(self.action_copy_diagnostics)
+
+        self.action_open_log_folder = QAction("Visa &loggmapp", self)
+        self.action_open_log_folder.triggered.connect(self._open_log_folder)
+        self.menu_help.addAction(self.action_open_log_folder)
+
+        self.menu_help.addSeparator()
         action_about = QAction("&Om Släktbusken", self)
         action_about.triggered.connect(self._show_about)
         self.menu_help.addAction(action_about)
@@ -427,6 +463,7 @@ class MainWindow(QMainWindow):
         self.toolbar.addAction(self.action_view_descendants)
         self.toolbar.addSeparator()
         self.toolbar.addAction(self.action_show_main_person)
+        self.toolbar.addAction(self.action_magnifier)
         self.toolbar.addSeparator()
         self.toolbar.addAction(self.action_print_view)
 
@@ -478,6 +515,10 @@ class MainWindow(QMainWindow):
         self.diagram_panel.person_activated.connect(
             self.person_list_panel.select_person_from_diagram
         )
+
+    def _toggle_magnifier(self, checked: bool) -> None:
+        """Switch the diagram's magnifying glass on or off."""
+        self.diagram_panel.set_magnifier_enabled(checked)
 
     def _toggle_person_list(self, visible: bool) -> None:
         """Show or hide the person list panel by collapsing the splitter.
@@ -630,6 +671,9 @@ class MainWindow(QMainWindow):
         self.action_view_ancestry.setEnabled(project_open)
         self.action_view_descendants.setEnabled(project_open)
         self.action_show_main_person.setEnabled(project_open)
+        self.action_magnifier.setEnabled(project_open)
+        if not project_open and self.action_magnifier.isChecked():
+            self.action_magnifier.setChecked(False)
         self.action_goto_selected_person.setEnabled(project_open)
         self.action_map_all_events.setEnabled(project_open)
         self.action_print_view.setEnabled(project_open)
@@ -816,12 +860,27 @@ class MainWindow(QMainWindow):
         dialog = ResidentsDialog(parent=self, project_data=data)
         dialog.exec()
 
+    def _copy_diagnostics(self) -> None:
+        """Copy version and environment text for a bug report."""
+        copy_diagnostics()
+        self.statusBar().showMessage("Felsökningsinformation kopierad", 5000)
+
+    def _open_log_folder(self) -> None:
+        """Open the folder with the log files."""
+        if not open_log_folder():
+            QMessageBox.warning(
+                self,
+                "Loggmapp",
+                "Loggmappen kunde inte öppnas. Den finns under "
+                f"{LOG_DIR}.",
+            )
+
     def _show_about(self) -> None:
         """Show the About dialog."""
         QMessageBox.about(
             self,
             "Om Släktbusken",
-            "<p>Släktbusken v0.3.2 (beta)</p>"
+            f"<p>Släktbusken {DISPLAY_VERSION}</p>"
             "<p>Ett skrivbordsverktyg för svensk släktforskning.</p>"
             "<p>Byggt med Python och PySide6.</p>"
             "<p>Gjort av Linkan, med hjälp av Specdriven AI (KIRO)</p>"

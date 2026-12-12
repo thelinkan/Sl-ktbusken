@@ -449,11 +449,24 @@ class TestPropertyNameCountAndAllNames:
 # Property tests 6-9: Name and cluster filtering
 # ---------------------------------------------------------------------------
 
-from slaktbusken.ui.person_list_panel import FilterCriteria, filter_persons
+from slaktbusken.model.filtering.filter_evaluator import FilterEvaluator
+from slaktbusken.model.filtering.filter_model import (
+    DnaClusterSettings,
+    FilterModel,
+    GeneralSettings,
+)
+from slaktbusken.model.project import ProjectData
 
 
 # Strategy: non-empty text that is not whitespace-only (for filter strings)
 _non_empty_filter_text = st.text(min_size=1, max_size=20).filter(lambda s: s.strip() != "")
+
+# Given-name filter text: asterisks are tilltalsnamn markers and are stripped from
+# the filter by FilterEvaluator (OQ-3: General tab text fields), so a filter made of
+# only asterisks is neutral there. Exclude them from the generated filter text.
+_given_filter_text = st.text(
+    min_size=1, max_size=20, alphabet=st.characters(exclude_characters="*")
+).filter(lambda s: s.strip() != "")
 
 # Strategy: arbitrary name strings (may include asterisks for given)
 _given_text = st.text(min_size=0, max_size=30, alphabet=st.characters(categories=("L", "N", "P", "Z")))
@@ -468,24 +481,16 @@ _name_st = st.builds(
 )
 
 
-def _make_person(person_id: str, names: list[Name], cluster_names: set[str] | None = None) -> PersonDisplayInfo:
-    """Helper to create a PersonDisplayInfo from Name records."""
-    first_given = names[0].given.replace("*", "") if names else ""
-    first_surname = names[0].surname if names else ""
-    return PersonDisplayInfo(
-        person_id=person_id,
-        given=first_given,
-        surname=first_surname,
-        title="",
-        birth_year="",
-        death_year="",
-        marriage_year="",
-        event_types=set(),
-        parish_names=set(),
-        cluster_names=cluster_names or set(),
-        name_count=len(names),
-        all_names=[(n.type, n.given, n.surname) for n in names],
-    )
+def _make_data(
+    names_per_person: list[list[Name]],
+    clusters: list[DnaCluster] | None = None,
+) -> ProjectData:
+    """Build a ProjectData with persons p0, p1, ... holding the given Name records."""
+    persons = [
+        Person(id=f"p{i}", sex="M", names=list(names))
+        for i, names in enumerate(names_per_person)
+    ]
+    return ProjectData(persons=persons, dna_clusters=list(clusters or []))
 
 
 class TestPropertyMultiNameGivenFilter:
@@ -504,7 +509,7 @@ class TestPropertyMultiNameGivenFilter:
 
     @given(
         names=st.lists(_name_st, min_size=1, max_size=5),
-        filter_str=_non_empty_filter_text,
+        filter_str=_given_filter_text,
     )
     @settings(max_examples=100)
     def test_given_name_filter_if_and_only_if(
@@ -516,11 +521,10 @@ class TestPropertyMultiNameGivenFilter:
 
         # Feature: personlista-enhancements, Property 6: Multi-name given name filter
         """
-        person = _make_person("p1", names)
-        all_persons_names = {"p1": names}
-        criteria = FilterCriteria(given=filter_str)
+        data = _make_data([names])
+        model = FilterModel(general=GeneralSettings(given=filter_str))
 
-        result = filter_persons([person], criteria, all_persons_names=all_persons_names)
+        result = FilterEvaluator.evaluate(data, model)
 
         # Expected: at least one name record has given (stripped of *) containing
         # filter_str as case-insensitive substring
@@ -531,12 +535,12 @@ class TestPropertyMultiNameGivenFilter:
         )
 
         if expected_match:
-            assert person in result, (
+            assert "p0" in result, (
                 f"Person should be included: filter={filter_str!r}, "
                 f"givens={[n.given for n in names]}"
             )
         else:
-            assert person not in result, (
+            assert "p0" not in result, (
                 f"Person should NOT be included: filter={filter_str!r}, "
                 f"givens={[n.given for n in names]}"
             )
@@ -569,11 +573,10 @@ class TestPropertyMultiNameSurnameFilter:
 
         # Feature: personlista-enhancements, Property 7: Multi-name surname filter
         """
-        person = _make_person("p1", names)
-        all_persons_names = {"p1": names}
-        criteria = FilterCriteria(surname=filter_str)
+        data = _make_data([names])
+        model = FilterModel(general=GeneralSettings(surname=filter_str))
 
-        result = filter_persons([person], criteria, all_persons_names=all_persons_names)
+        result = FilterEvaluator.evaluate(data, model)
 
         filter_lower = filter_str.strip().lower()
         expected_match = any(
@@ -582,12 +585,12 @@ class TestPropertyMultiNameSurnameFilter:
         )
 
         if expected_match:
-            assert person in result, (
+            assert "p0" in result, (
                 f"Person should be included: filter={filter_str!r}, "
                 f"surnames={[n.surname for n in names]}"
             )
         else:
-            assert person not in result, (
+            assert "p0" not in result, (
                 f"Person should NOT be included: filter={filter_str!r}, "
                 f"surnames={[n.surname for n in names]}"
             )
@@ -609,7 +612,7 @@ class TestPropertyCombinedGivenSurnameFilter:
 
     @given(
         names=st.lists(_name_st, min_size=2, max_size=5),
-        given_filter=_non_empty_filter_text,
+        given_filter=_given_filter_text,
         surname_filter=_non_empty_filter_text,
     )
     @settings(max_examples=100)
@@ -623,11 +626,12 @@ class TestPropertyCombinedGivenSurnameFilter:
 
         # Feature: personlista-enhancements, Property 8: Combined given and surname filter independence
         """
-        person = _make_person("p1", names)
-        all_persons_names = {"p1": names}
-        criteria = FilterCriteria(given=given_filter, surname=surname_filter)
+        data = _make_data([names])
+        model = FilterModel(
+            general=GeneralSettings(given=given_filter, surname=surname_filter)
+        )
 
-        result = filter_persons([person], criteria, all_persons_names=all_persons_names)
+        result = FilterEvaluator.evaluate(data, model)
 
         given_lower = given_filter.strip().lower()
         surname_lower = surname_filter.strip().lower()
@@ -643,12 +647,12 @@ class TestPropertyCombinedGivenSurnameFilter:
         expected_match = given_match and surname_match
 
         if expected_match:
-            assert person in result, (
+            assert "p0" in result, (
                 f"Person should be included: given_filter={given_filter!r}, "
                 f"surname_filter={surname_filter!r}, names={[(n.given, n.surname) for n in names]}"
             )
         else:
-            assert person not in result, (
+            assert "p0" not in result, (
                 f"Person should NOT be included: given_filter={given_filter!r}, "
                 f"surname_filter={surname_filter!r}, names={[(n.given, n.surname) for n in names]}"
             )
@@ -660,7 +664,7 @@ class TestPropertyClusterFilterAndLogic:
     # Feature: personlista-enhancements, Property 9: Cluster filter AND logic
 
     For any set of persons with cluster memberships and a non-empty cluster
-    filter string, filter_persons SHALL return exactly those persons who have
+    filter string, FilterEvaluator.evaluate SHALL return exactly those persons who have
     at least one cluster whose name contains the filter string as a
     case-insensitive substring, intersected with persons matching all other
     active criteria.
@@ -686,42 +690,38 @@ class TestPropertyClusterFilterAndLogic:
         cluster_sets: list[frozenset[str]],
         filter_str: str,
     ) -> None:
-        """filter_persons returns exactly persons with a cluster name containing filter substring.
+        """FilterEvaluator returns exactly persons with a cluster name containing filter substring.
 
         # Feature: personlista-enhancements, Property 9: Cluster filter AND logic
         """
-        # Create persons with different cluster memberships
-        persons = []
+        # Persons p0, p1, ... with different cluster memberships; one DnaCluster
+        # per distinct cluster name listing its member persons.
+        data = _make_data([[Name(type="birth", given="Test", surname="Person")]] * len(cluster_sets))
+        members: dict[str, list[str]] = {}
         for i, clusters in enumerate(cluster_sets):
-            p = PersonDisplayInfo(
-                person_id=f"p{i}",
-                given="Test",
-                surname="Person",
-                title="",
-                birth_year="",
-                death_year="",
-                marriage_year="",
-                event_types=set(),
-                parish_names=set(),
-                cluster_names=set(clusters),
-            )
-            persons.append(p)
+            for cname in sorted(clusters):
+                members.setdefault(cname, []).append(f"p{i}")
+        data.dna_clusters = [
+            DnaCluster(id=f"c{k}", name=cname, person_ids=pids)
+            for k, (cname, pids) in enumerate(sorted(members.items()))
+        ]
 
-        criteria = FilterCriteria(cluster=filter_str)
-        result = filter_persons(persons, criteria)
+        model = FilterModel(dna_clusters=DnaClusterSettings(cluster_name=filter_str))
+        result = FilterEvaluator.evaluate(data, model)
 
         filter_lower = filter_str.strip().lower()
 
-        for person, clusters in zip(persons, cluster_sets):
+        for i, clusters in enumerate(cluster_sets):
+            pid = f"p{i}"
             should_match = any(filter_lower in cn for cn in clusters)
             if should_match:
-                assert person in result, (
-                    f"Person {person.person_id} should be included: "
+                assert pid in result, (
+                    f"Person {pid} should be included: "
                     f"filter={filter_str!r}, clusters={clusters}"
                 )
             else:
-                assert person not in result, (
-                    f"Person {person.person_id} should NOT be included: "
+                assert pid not in result, (
+                    f"Person {pid} should NOT be included: "
                     f"filter={filter_str!r}, clusters={clusters}"
                 )
 

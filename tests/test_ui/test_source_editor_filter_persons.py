@@ -265,6 +265,8 @@ def test_app_filters_person_list_after_dialog_closes(app_like):
     Application.show_source_editor(app_like)
 
     assert panel._showing_filtered
+    assert panel._applied_filter_model.events_places.source_id == "s-full"
+    assert panel._filter_button.text() == "Filter... ✓"
     assert _shown_ids(panel) == {"p1", "p2", "p3"}  # p3 is residence-only
     assert svc._dirty is False
 

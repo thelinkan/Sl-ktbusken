@@ -280,13 +280,17 @@ class TestObservationsTable:
         ]
         assert headers == ["Källa", "Period", "Sidanteckning"]
 
-    def test_table_minimum_height_for_15_rows(self, qapp, empty_project):
-        """Table is sized for at least 15 untruncated rows."""
+    def test_table_is_just_high_enough_for_three_sources(self, qapp, empty_project):
+        """The table shows three sources at once, and is not taller than that."""
         editor = ResidenceEditor(empty_project)
         table = editor._observations_table
         row_height = table.verticalHeader().defaultSectionSize()
-        # The minimum height should accommodate at least 15 rows
-        assert table.minimumHeight() >= row_height * 15
+        header_height = table.horizontalHeader().height()
+        three_rows = row_height * 3 + header_height
+        assert table.minimumHeight() >= three_rows
+        # Not a fourth row more: the height is fixed at three sources.
+        assert table.maximumHeight() == table.minimumHeight()
+        assert table.maximumHeight() < three_rows + row_height
 
     def test_observations_ordered_by_from_then_to(
         self, qapp, project_with_sources, sample_residence

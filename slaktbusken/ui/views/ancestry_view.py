@@ -42,7 +42,7 @@ from slaktbusken.ui.views.parent_display import (
     resolve_parent_display,
 )
 from slaktbusken.ui.widgets.connection_line import ConnectionLineItem, ConnectionType
-from slaktbusken.ui.widgets.person_box import PersonBoxItem, _BOX_WIDTH
+from slaktbusken.ui.widgets.person_box import PHOTO_LOAD_SIZE, PersonBoxItem, _BOX_WIDTH
 from slaktbusken.ui.widgets.research_marker import diagram_candidate_state, diagram_research_counts
 from slaktbusken.ui.widgets.placeholder_box import PlaceholderBoxItem, PlaceholderRole
 
@@ -83,6 +83,7 @@ class AncestryView:
         project_folder: Optional[Path] = None,
         compact: bool = False,
         diagram_settings: Optional[DiagramSettings] = None,
+        lineage_colors: Optional[dict[str, tuple[str, ...]]] = None,
     ) -> None:
         """Rendera anordiagrammet i scenen.
 
@@ -100,6 +101,9 @@ class AncestryView:
                 Show_Level, the "foster"/"adoptiv" badge, and the Parentage_Fallback.
                 When ``None`` the view defaults to Show_Level "biological", badge off,
                 and fallback on, so existing callers/tests keep their behaviour.
+            lineage_colors: Person-ID till en eller två kantfärger (``#rrggbb``,
+                faderns sida först) för släktlinjefärgade kanter. ``None``
+                ger vanliga kanter.
         """
         self._person_boxes = []
         self._placeholder_boxes = []
@@ -228,6 +232,8 @@ class AncestryView:
                     display_data["is_main_person"] = (
                         p.id == project_data.project.main_person_id
                     )
+                    if lineage_colors and p.id in lineage_colors:
+                        display_data["lineage_colors"] = lineage_colors[p.id]
                     box = PersonBoxItem(person_id, display_data, config)
                     box_map[(gen, pos)] = box
                 else:
@@ -847,7 +853,7 @@ def _build_display_data(
     # Load profile photo if project_folder is available
     if project_folder and person.profile_media_id:
         data["profile_photo"] = _load_media_pixmap(
-            person.profile_media_id, project_data, project_folder, size=40
+            person.profile_media_id, project_data, project_folder, size=PHOTO_LOAD_SIZE
         )
 
     # Build dna_companies list from DnaProfile records
@@ -939,7 +945,7 @@ def _load_media_pixmap(
     if pixmap.isNull():
         return None
 
-    if size is not None:
+    if size is not None and (pixmap.width() > size or pixmap.height() > size):
         pixmap = pixmap.scaled(
             size, size,
             Qt.AspectRatioMode.KeepAspectRatio,

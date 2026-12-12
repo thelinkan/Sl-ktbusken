@@ -28,6 +28,21 @@ logger = logging.getLogger(__name__)
 
 _MAX_RECENT_PROJECTS = 10
 
+#: Zoom levels (percent) the magnifying glass can show, highest first.
+MAGNIFIER_ZOOM_LEVELS: tuple[int, ...] = (
+    300, 275, 250, 225, 200, 175, 150, 130, 120, 110, 100, 90, 80, 70,
+)
+DEFAULT_MAGNIFIER_ZOOM = 100
+
+#: Magnifying glass sizes and their diameter relative to "normal".
+#: "large" is 50 % larger than normal and "small" is 30 % smaller.
+MAGNIFIER_SIZE_FACTORS: dict[str, float] = {
+    "large": 1.5,
+    "normal": 1.0,
+    "small": 0.7,
+}
+DEFAULT_MAGNIFIER_SIZE = "normal"
+
 
 @dataclass
 class ColumnVisibility:
@@ -81,6 +96,13 @@ class AppSettings:
             holds the three-panel splitter sizes and the per-view zoom levels.
             Stored per computer here rather than in projects, since projects
             move between computers with other screens.
+        filter_dialog_state: Internal state of the Filter_Dialog, keyed by
+            window type ("FilterDialog"). Each entry holds the splitter
+            sizes. Never written to the project file.
+        magnifier_zoom: Zoom level of the magnifying glass in percent, one of
+            ``MAGNIFIER_ZOOM_LEVELS`` (default 100).
+        magnifier_size: Size of the magnifying glass, one of "large",
+            "normal" or "small" (default "normal").
     """
 
     recent_projects: list[str] = field(default_factory=list)
@@ -95,6 +117,9 @@ class AppSettings:
     window_geometries: dict[str, str] = field(default_factory=dict)
     person_list_column_widths: dict[str, int] = field(default_factory=dict)
     comparison_window_state: dict[str, dict] = field(default_factory=dict)
+    filter_dialog_state: dict[str, dict] = field(default_factory=dict)
+    magnifier_zoom: int = DEFAULT_MAGNIFIER_ZOOM
+    magnifier_size: str = DEFAULT_MAGNIFIER_SIZE
 
 
 class AppSettingsService:
@@ -293,6 +318,9 @@ class AppSettingsService:
             "window_geometries": dict(settings.window_geometries),
             "person_list_column_widths": dict(settings.person_list_column_widths),
             "comparison_window_state": dict(settings.comparison_window_state),
+            "filter_dialog_state": dict(settings.filter_dialog_state),
+            "magnifier_zoom": settings.magnifier_zoom,
+            "magnifier_size": settings.magnifier_size,
         }
 
     def _deserialize(self, data: dict) -> AppSettings:
@@ -349,6 +377,20 @@ class AppSettingsService:
         theme = data.get("theme", "system")
         if theme not in _VALID_THEMES:
             theme = "system"
+
+        # Magnifying glass: fall back to the defaults for unknown values.
+        magnifier_zoom = data.get("magnifier_zoom", DEFAULT_MAGNIFIER_ZOOM)
+        if (
+            isinstance(magnifier_zoom, bool)
+            or magnifier_zoom not in MAGNIFIER_ZOOM_LEVELS
+        ):
+            magnifier_zoom = DEFAULT_MAGNIFIER_ZOOM
+        magnifier_size = data.get("magnifier_size", DEFAULT_MAGNIFIER_SIZE)
+        if (
+            not isinstance(magnifier_size, str)
+            or magnifier_size not in MAGNIFIER_SIZE_FACTORS
+        ):
+            magnifier_size = DEFAULT_MAGNIFIER_SIZE
 
         # Deserialize column visibility with graceful fallback
         cv_data = data.get("column_visibility")
@@ -407,6 +449,7 @@ class AppSettingsService:
                 ),
                 parentage_badge=ds_data.get("parentage_badge", False),
                 parentage_fallback=ds_data.get("parentage_fallback", True),
+                lineage_colors=ds_data.get("lineage_colors", False),
             )
         else:
             diagram_settings = DiagramSettings()
@@ -449,6 +492,11 @@ class AppSettingsService:
             comparison_window_state=_deserialize_comparison_window_state(
                 data.get("comparison_window_state")
             ),
+            filter_dialog_state=_deserialize_comparison_window_state(
+                data.get("filter_dialog_state")
+            ),
+            magnifier_zoom=magnifier_zoom,
+            magnifier_size=magnifier_size,
         )
 
 

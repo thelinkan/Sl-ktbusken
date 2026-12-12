@@ -81,6 +81,55 @@ class UsageStats:
     person_ids: list[str] = field(default_factory=list, compare=False)
 
 
+def compute_usage_stats_by_source(
+    events: Iterable[Event],
+    residences: Iterable[ResidenceFact] | None = None,
+) -> dict[str, UsageStats]:
+    """Compute the usage statistics of every cited source in one pass.
+
+    Gives the same numbers as calling :func:`compute_usage_stats` for each
+    source, but reads each event and residence once, so the cost grows with the
+    number of citations and not with the number of sources times the number of
+    events. A source that nothing cites has no entry; use
+    ``stats.get(source_id) or UsageStats(0, 0)`` for those.
+
+    Args:
+        events: All events in the project.
+        residences: Optional residence facts (``data.residences``).
+
+    Returns:
+        Mapping from source id to its UsageStats.
+    """
+    event_counts: dict[str, int] = {}
+    residence_counts: dict[str, int] = {}
+    persons: dict[str, set[str]] = {}
+
+    for event in events:
+        cited = {citation.ref.source_id for citation in event_citations(event)}
+        if not cited:
+            continue
+        participants = [p.person_id for p in event.participants]
+        for source_id in cited:
+            event_counts[source_id] = event_counts.get(source_id, 0) + 1
+            persons.setdefault(source_id, set()).update(participants)
+
+    for fact in residences or ():
+        for source_id in {obs.source_ref.source_id for obs in fact.observations}:
+            residence_counts[source_id] = residence_counts.get(source_id, 0) + 1
+            persons.setdefault(source_id, set()).add(fact.person_id)
+
+    result: dict[str, UsageStats] = {}
+    for source_id in event_counts.keys() | residence_counts.keys():
+        ordered = sorted(persons.get(source_id, ()))
+        result[source_id] = UsageStats(
+            event_count=event_counts.get(source_id, 0),
+            person_count=len(ordered),
+            residence_count=residence_counts.get(source_id, 0),
+            person_ids=ordered,
+        )
+    return result
+
+
 def compute_usage_stats(
     source_id: str,
     events: list[Event],

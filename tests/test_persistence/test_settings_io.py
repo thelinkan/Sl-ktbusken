@@ -276,3 +276,24 @@ class TestParentageSettings:
         assert result.diagram_settings.parentage_show_level == "biological"
         assert result.diagram_settings.parentage_badge is False
         assert result.diagram_settings.parentage_fallback is True
+
+
+class TestLineageColorsSetting:
+    """Tests for the lineage_colors DiagramSettings field."""
+
+    def test_default_is_off(self) -> None:
+        assert create_default_settings().diagram_settings.lineage_colors is False
+
+    def test_round_trip_on(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        original = ProjectSettings(
+            diagram_settings=DiagramSettings(lineage_colors=True)
+        )
+        write_settings(original, path)
+        assert read_settings(path).diagram_settings.lineage_colors is True
+
+    def test_missing_key_defaults_to_off(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        data = {"diagram_settings": {"ancestry_depth": 5}}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert read_settings(path).diagram_settings.lineage_colors is False

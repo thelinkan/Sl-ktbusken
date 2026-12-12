@@ -41,6 +41,7 @@ from slaktbusken.services.diagram_lookup import (
     person_dna_company_ids,
 )
 from slaktbusken.services.safe_io import resolve_within
+from slaktbusken.ui.views.child_order import birth_sort_key, order_children_by_birth
 from slaktbusken.ui.views.parent_display import (
     ParentSetDisplay,
     _connection_type_for,
@@ -48,7 +49,7 @@ from slaktbusken.ui.views.parent_display import (
     resolve_parent_display,
 )
 from slaktbusken.ui.widgets.connection_line import ConnectionLineItem, ConnectionType
-from slaktbusken.ui.widgets.person_box import PersonBoxItem, _BOX_WIDTH
+from slaktbusken.ui.widgets.person_box import PHOTO_LOAD_SIZE, PersonBoxItem, _BOX_WIDTH
 from slaktbusken.ui.widgets.research_marker import diagram_candidate_state, diagram_research_counts
 from slaktbusken.ui.widgets.placeholder_box import PlaceholderBoxItem, PlaceholderRole
 
@@ -115,6 +116,7 @@ class FamilyView:
         descendant_set: Optional[set[str]] = None,
         project_folder: Optional[Path] = None,
         diagram_settings: Optional[DiagramSettings] = None,
+        lineage_colors: Optional[dict[str, tuple[str, ...]]] = None,
     ) -> None:
         """Rendera familjediagrammet i scenen.
 
@@ -130,6 +132,9 @@ class FamilyView:
                 show-level, the foster/adoptive badge, and the fallback. When
                 ``None`` the view behaves as before this feature: show-level
                 "biological", badge off, fallback on.
+            lineage_colors: Person-ID till en eller två kantfärger (``#rrggbb``,
+                faderns sida först) för släktlinjefärgade kanter. ``None``
+                ger vanliga kanter.
         """
         self._person_boxes = []
         self._placeholder_boxes = []
@@ -159,6 +164,8 @@ class FamilyView:
             display_data["is_main_person"] = (
                 person.id == project_data.project.main_person_id
             )
+            if lineage_colors and person.id in lineage_colors:
+                display_data["lineage_colors"] = lineage_colors[person.id]
             return display_data
 
         person = _find_person(project_data, active_person_id)
@@ -211,6 +218,11 @@ class FamilyView:
             siblings = [
                 cid for cid in sibling_source.children if cid != active_person_id
             ]
+
+        # Siblings are drawn by birth date; the selected person stays first.
+        siblings = order_children_by_birth(
+            siblings, lambda cid: birth_sort_key(project_data, cid)
+        )
 
         # ===================================================================
         # STEP 1: Create all sibling boxes to know their actual heights.
@@ -661,6 +673,11 @@ class FamilyView:
                         seen_children.add(key)
                         merged_children.append((cid, fam))
 
+                merged_children = order_children_by_birth(
+                    merged_children,
+                    lambda pair: birth_sort_key(project_data, pair[0]),
+                )
+
                 child_center_x = spouse_x + _BOX_WIDTH / 2.0
 
                 for child_id, child_family in merged_children:
@@ -1000,7 +1017,7 @@ def _build_display_data(
     # Load profile photo if project_folder is available
     if project_folder and person.profile_media_id:
         data["profile_photo"] = _load_media_pixmap(
-            person.profile_media_id, project_data, project_folder, size=40
+            person.profile_media_id, project_data, project_folder, size=PHOTO_LOAD_SIZE
         )
 
     # Build dna_companies list from DnaProfile records
@@ -1110,7 +1127,7 @@ def _load_media_pixmap(
     if pixmap.isNull():
         return None
 
-    if size is not None:
+    if size is not None and (pixmap.width() > size or pixmap.height() > size):
         pixmap = pixmap.scaled(
             size, size,
             Qt.AspectRatioMode.KeepAspectRatio,

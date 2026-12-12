@@ -3,8 +3,10 @@
 Usage:
     python build.py
 
-Produces a distributable folder at dist/Slaktbusken/ containing
-the .exe and all required runtime files.
+Produces a single file, dist/Slaktbusken.exe, with all runtime files inside.
+At every start the program unpacks itself (about 660 MB) to a temporary folder
+(sys._MEIPASS), so the window takes about 8 seconds to appear, against about
+1 second for a folder build.
 """
 
 import PyInstaller.__main__
@@ -16,7 +18,7 @@ def build() -> None:
         "slaktbusken/__main__.py",
         "--name=Slaktbusken",
         "--windowed",
-        "--onedir",
+        "--onefile",
         "--noconfirm",
         "--clean",
         # Application icon (shown on .exe and taskbar)
